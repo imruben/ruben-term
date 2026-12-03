@@ -37,6 +37,7 @@ const tabs = [];          // { key, el, view, panes: [], focused, zoomed }
 let activeTab = null;
 const bySession = new Map();   // session id → pane
 const early = new Map();       // output that arrived before its pane knew its session id
+const exited = new Map();      // session id → exit code, for an end that came that early too
 const byLeaf = new WeakMap();  // .leaf element → pane
 let seq = 0;
 
@@ -271,15 +272,27 @@ async function startPane(p, opts) {
     term.write('\r\n\x1b[2m── restored · ' + new Date(opts.savedAt || Date.now()).toLocaleString() + ' ──\x1b[0m\r\n');
   }
   p.running = opts.run || '';
+  p.restored = !!opts.screen;
+  await startShell(p, opts);
+}
+
+// Starts the shell of a pane whose terminal is already open.
+async function startShell(p, opts) {
+  const term = p.term;
+  p.born = Date.now();
   term.write('\x1b[2mstarting ' + profile(p.profileId).name + '…\x1b[0m');
   try {
     const id = await api.NewSession(p.profileId, opts.cwd || '', opts.run || '', opts.typed || '', !!opts.screen, term.cols, term.rows);
-    if (p.gone) { api.CloseSession(id); early.delete(id); return; }   // closed while it was starting
+    if (p.gone) { api.CloseSession(id); early.delete(id); exited.delete(id); return; }   // closed while it was starting
     p.id = id;
     bySession.set(id, p);
     term.write('\x1b[2K\r');
     for (const chunk of early.get(id) || []) feed(p, chunk);
     early.delete(id);
+    // It may have ended before we knew its id (a shell that fails right away, which
+    // happens most when a restore starts many at once): without this the pane would
+    // stay attached to nothing, deaf to the keyboard.
+    if (exited.has(id)) { const code = exited.get(id); exited.delete(id); sessionEnded(p, code); return; }
     api.Resize(id, term.cols, term.rows);
   } catch (err) {
     p.dead = true;
@@ -745,17 +758,33 @@ rt.EventsOn('pty:data', (id, b64) => {
 rt.EventsOn('pty:exit', (id, code) => {
   const p = bySession.get(id);
   early.delete(id);
-  if (!p) return;
-  bySession.delete(id);
+  if (!p) {                    // still starting: startShell() handles it
+    exited.set(id, code);
+    if (exited.size > 64) exited.delete(exited.keys().next().value);   // panes closed by us
+    return;
+  }
+  sessionEnded(p, code);
+});
+
+function sessionEnded(p, code) {
+  if (p.id) bySession.delete(p.id);
   p.id = null;
+  const quick = Date.now() - p.born < 2500;
+  // A restored pane whose shell ends as it starts (WSL can fail to start one when a
+  // restore starts many at once): try once more before giving up on it.
+  if (quick && p.restored && !p.retried) {
+    p.retried = true;
+    startShell(p, { cwd: p.cwd, screen: true });   // screen: keep what is shown
+    return;
+  }
   // A shell that fails as it starts has something to say: keep it readable.
-  if (code !== 0 && Date.now() - p.born < 2500) {
+  if (code !== 0 && quick) {
     p.dead = true;
     p.term.write(`\r\n\x1b[2m[ended with code ${code} · press a key to close]\x1b[0m`);
     return;
   }
   closePane(p);
-});
+}
 
 // ───────────────────────── clipboard ─────────────────────────
 
@@ -773,14 +802,12 @@ function paste(p) {
 // ───────────────────────── keys ─────────────────────────
 
 const ARROWS = { ArrowLeft: 'focusLeft', ArrowRight: 'focusRight', ArrowUp: 'focusUp', ArrowDown: 'focusDown' };
-const SHIFT_ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 const VIEWS = ['ports', 'ssh', 'projects'];
 
 // The app's own shortcuts. macOS uses ⌘; Windows and Linux use Ctrl+Shift, so that
 // Ctrl+C, Ctrl+R, Ctrl+W… keep going to the shell. Ctrl+Alt is only ours with the
 // arrows: with letters and digits it is AltGr, which types @, #, { … on many keyboards.
-// Shift+arrows (moving between panes) are not here: they are ours only when there is a
-// pane on that side (see onTermKey), so a single pane still sends them to the shell.
+// Shift+arrows are never ours: the shell uses them to select text.
 // The shortcuts window (KEYMAP, below) lists these keys: keep the two in step.
 function shortcut(ev) {
   const k = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
@@ -827,8 +854,10 @@ function run(action) {
     case 'prev': stepTab(-1); break;
     case 'splitRight': splitPane('row'); break;
     case 'splitDown': splitPane('col'); break;
-    case 'focusLeft': focusSide(-1, 0); break;
-    case 'focusRight': focusSide(1, 0); break;
+    // From the panel, ← goes back to the terminal; from the rightmost pane, → goes into
+    // the open panel.
+    case 'focusLeft': if ($('panel').contains(document.activeElement)) { if (p) p.term.focus(); } else focusSide(-1, 0); break;
+    case 'focusRight': focusSide(1, 0) || focusPanel(); break;
     case 'focusUp': focusSide(0, -1); break;
     case 'focusDown': focusSide(0, 1); break;
     case 'paneLeft': focusNext(-1); break;
@@ -861,16 +890,6 @@ function onTermKey(p, ev) {
     ev.stopPropagation();
     run(action);
     return false;
-  }
-  // Shift+arrows: the pane on that side, or the open side panel past the right edge.
-  // With nothing there they go to the shell as usual.
-  if (ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && SHIFT_ARROWS[ev.key]) {
-    const [dx, dy] = SHIFT_ARROWS[ev.key];
-    if (focusSide(dx, dy) || (dx > 0 && focusPanel())) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      return false;
-    }
   }
   if (!isMac && ev.ctrlKey && !ev.shiftKey && !ev.altKey && !ev.metaKey) {
     // Windows habits: Ctrl+C copies when something is selected (else it interrupts),
@@ -1196,8 +1215,9 @@ $('projects-filter').addEventListener('keydown', (ev) => {
   if (first) { ev.preventDefault(); first.click(); }
 });
 
-// The panel by keyboard: Shift+→ from the rightmost pane comes in, ↑ ↓ go from row to
-// row, ← → between the buttons of a row, Enter presses one, Esc or Shift+← go back.
+// The panel by keyboard: Ctrl+Alt+→ (⌘⌥→) from the rightmost pane comes in, ↑ ↓ go
+// from row to row, ← → between the buttons of a row, Enter presses one, Esc or
+// Ctrl+Alt+← (⌘⌥←) go back.
 const STOPS = '#projects-filter, .row .main, .group-head, .empty .link';
 function focusPanel() {
   if (!view) return false;
@@ -1210,10 +1230,7 @@ $('panel').addEventListener('keydown', (ev) => {
   if (ev.ctrlKey || ev.altKey || ev.metaKey || !view) return;
   const t = ev.target;
   const typing = t.tagName === 'INPUT';
-  if (ev.shiftKey) {
-    if (ev.key === 'ArrowLeft' && !typing) { ev.preventDefault(); if (cur()) cur().term.focus(); }
-    return;
-  }
+  if (ev.shiftKey) return;
   const row = t.closest('.row');
   if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
     const stops = [...$('v-' + view).querySelectorAll(STOPS)];
@@ -1263,7 +1280,7 @@ const KEYMAP = [
   ['Panes', [
     ['Split right', 'splitRight', ['Ctrl+Shift+D'], ['⌘D']],
     ['Split down', 'splitDown', ['Ctrl+Shift+E'], ['⌘⇧D']],
-    ['Go to the pane on that side', '', ['Shift+←↑↓→', 'Ctrl+Alt+←↑↓→'], ['⇧←↑↓→', '⌘⌥←↑↓→']],
+    ['Go to the pane on that side', '', ['Ctrl+Alt+←↑↓→'], ['⌘⌥←↑↓→']],
     ['Previous / next pane', '', [], ['⌘[', '⌘]']],
     ['Maximise pane, and back', 'zoom', ['Ctrl+Shift+Enter'], ['⌘⇧Enter']],
     ['Close pane', 'close', ['Ctrl+Shift+W'], ['⌘W']],
@@ -1273,9 +1290,9 @@ const KEYMAP = [
     ['SSH', 'ssh', ['Ctrl+Shift+2'], ['⌃2']],
     ['Projects', 'projects', ['Ctrl+Shift+3'], ['⌃3']],
     ['Show / hide the last panel', 'panel', ['Ctrl+Shift+B'], ['⌘B']],
-    ['Go into the open panel', '', ['Shift+→'], ['⇧→']],
+    ['Go into the open panel', '', ['Ctrl+Alt+→'], ['⌘⌥→']],
     ['Move in the panel', '', ['↑ ↓', '← →'], ['↑ ↓', '← →']],
-    ['Back to the terminal', '', ['Esc', 'Shift+←'], ['Esc', '⇧←']],
+    ['Back to the terminal', '', ['Esc', 'Ctrl+Alt+←'], ['Esc', '⌘⌥←']],
   ]],
   ['Terminal', [
     ['Find', 'find', ['Ctrl+Shift+F'], ['⌘F']],
