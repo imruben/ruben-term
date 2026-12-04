@@ -52,8 +52,7 @@ def side():
 
 def header():
     w, h = 150 * S, 57 * S
-    img = Image.new("RGBA", (w, h), BG + (255,))
-    img.alpha_composite(glow((w, h), (w - 30 * S, h // 2), 34 * S, ACCENT, 50))
+    img = Image.new("RGBA", (w, h), (255, 255, 255, 255))  # the header is white
     icon = ICON.resize((40 * S, 40 * S), Image.LANCZOS)
     img.alpha_composite(icon, (w - icon.width - 10 * S, (h - icon.height) // 2))
     return img.convert("RGB")

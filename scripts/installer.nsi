@@ -4,7 +4,7 @@
 ; drawn by scripts/installer-art.py.
 ;
 ; It installs for the current user only (%LOCALAPPDATA%\Programs\ruben-term, no admin
-; prompt), in English or Spanish (whichever Windows uses), with a Start menu shortcut,
+; prompt) with a Start menu shortcut,
 ; an optional desktop one, and an entry in Settings → Apps to uninstall it.
 ; The app updates itself by running it as `setup.exe /S /relaunch`: no window, it waits
 ; for ruben-term to close, installs (keeping the choices made the first time), and opens
@@ -41,11 +41,9 @@ VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "FileDescription" "ruben-term installer"
 VIAddVersionKey "LegalCopyright" "Ruben"
 
-; ── look: dark, in the app's colours ───────────────────────────────
+; ── look ───────────────────────────────
 !define MUI_ICON "..\build\windows\icon.ico"
 !define MUI_UNICON "..\build\windows\icon.ico"
-!define MUI_BGCOLOR "0F1012"
-!define MUI_TEXTCOLOR "D4D7DD"
 !define MUI_HEADERIMAGE
 !define MUI_HEADERIMAGE_RIGHT
 !define MUI_HEADERIMAGE_BITMAP "..\build\windows\installer-header.bmp"
@@ -69,7 +67,6 @@ VIAddVersionKey "LegalCopyright" "Ruben"
 !define MUI_FINISHPAGE_RUN_TEXT "$(FINISH_RUN)"
 !define MUI_FINISHPAGE_LINK "$(FINISH_LINK)"
 !define MUI_FINISHPAGE_LINK_LOCATION "${REPO_URL}"
-!define MUI_FINISHPAGE_LINK_COLOR "E6B450"
 !insertmacro MUI_PAGE_FINISH
 
 !insertmacro MUI_UNPAGE_WELCOME
@@ -78,33 +75,20 @@ VIAddVersionKey "LegalCopyright" "Ruben"
 !insertmacro MUI_UNPAGE_FINISH
 
 !insertmacro MUI_LANGUAGE "English"
-!insertmacro MUI_LANGUAGE "Spanish"
 
 ; ── texts ──────────────────────────────────────────────────────────
 LangString WELCOME_TITLE ${LANG_ENGLISH} "Welcome to ruben-term ${VERSION}"
-LangString WELCOME_TITLE ${LANG_SPANISH} "Te damos la bienvenida a ruben-term ${VERSION}"
 LangString WELCOME_TEXT ${LANG_ENGLISH} "A fast terminal for developers: tabs and splits, your WSL distros, ports, SSH hosts and projects at hand.$\r$\n$\r$\nIt installs for you only, so no administrator rights are needed.$\r$\n$\r$\nClick Next to continue."
-LangString WELCOME_TEXT ${LANG_SPANISH} "Un terminal rápido para desarrollar: pestañas y paneles, tus distros de WSL, puertos, hosts SSH y proyectos a mano.$\r$\n$\r$\nSe instala solo para ti, así que no hacen falta permisos de administrador.$\r$\n$\r$\nPulsa Siguiente para continuar."
 LangString FINISH_TITLE ${LANG_ENGLISH} "ruben-term is ready"
-LangString FINISH_TITLE ${LANG_SPANISH} "ruben-term está listo"
 LangString FINISH_TEXT ${LANG_ENGLISH} "ruben-term ${VERSION} is installed. It updates itself: when a new version is out, a button in the top bar installs it."
-LangString FINISH_TEXT ${LANG_SPANISH} "ruben-term ${VERSION} está instalado. Se actualiza solo: cuando sale una versión nueva, un botón en la barra de arriba la instala."
 LangString FINISH_RUN ${LANG_ENGLISH} "Open ruben-term"
-LangString FINISH_RUN ${LANG_SPANISH} "Abrir ruben-term"
 LangString FINISH_LINK ${LANG_ENGLISH} "ruben-term on GitHub"
-LangString FINISH_LINK ${LANG_SPANISH} "ruben-term en GitHub"
 LangString SEC_APP ${LANG_ENGLISH} "ruben-term (required)"
-LangString SEC_APP ${LANG_SPANISH} "ruben-term (necesario)"
 LangString SEC_START ${LANG_ENGLISH} "Start menu shortcut"
-LangString SEC_START ${LANG_SPANISH} "Acceso directo en el menú Inicio"
 LangString SEC_DESKTOP ${LANG_ENGLISH} "Desktop shortcut"
-LangString SEC_DESKTOP ${LANG_SPANISH} "Acceso directo en el escritorio"
 LangString UNSEC_APP ${LANG_ENGLISH} "ruben-term"
-LangString UNSEC_APP ${LANG_SPANISH} "ruben-term"
 LangString UNSEC_SETTINGS ${LANG_ENGLISH} "My settings and saved tabs"
-LangString UNSEC_SETTINGS ${LANG_SPANISH} "Mi configuración y pestañas guardadas"
 LangString APP_OPEN ${LANG_ENGLISH} "ruben-term is open. Close it and click Retry."
-LangString APP_OPEN ${LANG_SPANISH} "ruben-term está abierto. Ciérralo y pulsa Reintentar."
 
 ; ruben-term.exe cannot be replaced while it runs. When updating, the app quits right
 ; after starting this, so wait a little; after ~10 s, ask (silent: give up).
