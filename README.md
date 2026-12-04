@@ -43,7 +43,8 @@ project, server, port, launcher or action.
   opens in the side panel or over the terminals (Settings → Git, or the button in
   the diff). Even with the panel closed, the Git button in the top bar shows how many
   files have uncommitted changes and how many commits wait to be pushed (↑) or pulled
-  (↓). Open it with `Ctrl+Shift+G` (`⌘⇧G` on macOS). Drag the panel's left edge to make it wider. Push and pull use your usual
+  (↓). Open it with `Ctrl+Shift+G` (`⌘⇧G` on macOS). While it shows a diff, the side panel
+  grows (up to 3/4 of the window) so the lines fit. Drag the panel's left edge to make it wider. Push and pull use your usual
   git login (SSH key or credential helper) on the machine the pane runs on; when git
   needs a password, the panel offers to run the command in a terminal.
 

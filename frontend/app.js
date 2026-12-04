@@ -1072,6 +1072,7 @@ $('tabs').addEventListener('wheel', (ev) => {
   if (ev.deltaY) { stepTab(ev.deltaY > 0 ? 1 : -1); ev.preventDefault(); }
 }, { passive: false });
 window.addEventListener('focus', () => { if (view === 'ports') refreshPorts(); gitSoon(); });
+window.addEventListener('resize', () => { if (view === 'git') layoutGit(); });
 
 // ───────────────────────── side panels: ports · ssh · projects ─────────────────────────
 // One at a time, each with its own button and key. They look at the machine of the
@@ -1390,6 +1391,7 @@ const git = {
   wide: false,         // the panel covers the terminals
   style: '',           // split | inline, for now (the setting is the default)
   focus: null,         // only the changes (true) or the whole file, for now
+  noFit: false,        // the panel was dragged while showing a diff: do not grow it
   doing: '',           // a push, pull… that is running
   msgs: new Map(),     // repo → the commit message being written
   gh: new Map(),       // repo → GhInfo (or 'asking')
@@ -1589,11 +1591,28 @@ setInterval(() => {
 // ── drawing ──
 
 function layoutGit() {
+// The side panel grows while it shows a diff, so its longest lines fit (up to 75% of
+// the window); the width you set or dragged is the least it gets.
+function diffWidth() {
+  const d = git.diff;
+  if (!d || d.binary || d.tooBig || cfg.git.wordWrap || git.noFit) return 0;
+  let cols = 0;
+  for (const text of [d.original || '', d.modified || '']) {
+    for (const line of text.split('\n')) cols = Math.max(cols, line.replace(/\t/g, '    ').length);
+  }
+  const ctx = diffWidth.ctx || (diffWidth.ctx = document.createElement('canvas').getContext('2d'));
+  ctx.font = `${Math.max(10, fontSize - 0.5)}px ${cfg.fontFamily}`;
+  const ch = ctx.measureText('0').width;
+  const sides = (git.style || cfg.git.diffStyle) === 'inline' ? 1 : 2;
+  const want = sides * (Math.min(cols, 200) * ch + 70) + 20;
+  return Math.round(Math.min(want, window.innerWidth * 0.75));
+}
+
   const on = view === 'git';
   const panel = $('panel');
   panel.classList.toggle('git', on);
   panel.classList.toggle('wide', on && git.wide);
-  panel.style.width = on && !git.wide ? `${cfg.git.panelWidth}px` : '';
+  panel.style.width = on && !git.wide ? `${Math.max(cfg.git.panelWidth, git.open ? diffWidth() : 0)}px` : '';
   $('panel-grip').hidden = !on || git.wide;
   const showDiff = on && (!!git.open || git.wide);
   document.querySelector('#v-git .git-side').hidden = on && !git.wide && !!git.open;
@@ -2226,6 +2245,7 @@ $('panel-grip').addEventListener('pointerdown', (ev) => {
     grip.removeEventListener('pointercancel', up);
     const w = panel.offsetWidth;
     if (w === cfg.git.panelWidth) return;
+    if (git.open) git.noFit = true;     // dragged by hand: keep that width from now on
     cfg.git.panelWidth = w;
     api.SaveConfig(cfg).then((b) => { boot = b; cfg = b.config; }).catch(() => {});
   };
@@ -2322,6 +2342,7 @@ function buildEditor(first) {
   const d = git.diff;
   const f = git.open.file;
   if (d.binary || d.tooBig) {
+  layoutGit();
     host.append(el('div', { class: 'git-note', text: d.binary ? 'A binary file: there is no text to compare.' : 'This file is too big to show here.' }));
     return;
   }
