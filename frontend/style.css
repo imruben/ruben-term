@@ -110,6 +110,15 @@ body.mac.fullscreen #bar { padding-left: 6px; }
 .icon-btn:hover, .icon-btn[aria-pressed="true"] { background: var(--hover); color: var(--fg); }
 .icon-btn[aria-pressed="true"] { color: var(--accent); }
 
+#check-btn.busy svg { animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.update-pill {
+  flex: none; height: 24px; padding: 0 10px; margin-right: 4px; border-radius: 12px; white-space: nowrap;
+  background: var(--accent); color: var(--accent-ink); font-weight: 600; font-size: 12px;
+}
+.update-pill:hover { filter: brightness(1.08); }
+.update-pill:disabled { opacity: .7; cursor: default; }
+
 #launchers { display: flex; gap: 2px; margin-right: 4px; flex: none; }
 #views { display: flex; gap: 1px; flex: none; padding-left: 6px; margin-right: 2px; border-left: 1px solid var(--line); }
 .view-btn { height: 26px; padding: 0 9px; border-radius: 6px; color: var(--muted); white-space: nowrap; }

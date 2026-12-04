@@ -1812,21 +1812,41 @@ function renderVersion() {
   b.textContent = dev ? `ruben-term · ${status}` : `ruben-term ${boot.version}` + (status ? ` · ${status}` : '');
   b.classList.toggle('newer', !!(update && update.newer));
   b.disabled = updateState === 'checking';
+  // the bar: ↻ checks, and a newer version shows a button that installs it
+  const c = $('check-btn');
+  c.classList.toggle('busy', updateState === 'checking');
+  c.disabled = updateState === 'checking';
+  c.title = 'Check for updates' + (status ? ` (${status})` : '');
+  const u = $('update-btn');
+  u.hidden = !(update && update.newer);
+  if (!u.hidden && !installing) u.textContent = update.canInstall ? `Update to ${update.latest}` : `Download ${update.latest}`;
 }
 $('settings-version').addEventListener('click', () => checkUpdate(true));
+$('check-btn').addEventListener('click', () => checkUpdate(true));
+$('update-btn').addEventListener('click', () => installUpdate());
 
 $('update-later').addEventListener('click', () => { store('skipUpdate', update.latest); $('update').hidden = true; });
 $('update-notes').addEventListener('click', () => { if (update.page) api.OpenURL(update.page); });
-$('update-go').addEventListener('click', async () => {
+$('update-go').addEventListener('click', () => installUpdate());
+
+// Windows: downloads and runs the installer, which reopens the app with the same tabs.
+// Elsewhere: opens the release page.
+let installing = false;
+async function installUpdate() {
+  if (!update || !update.newer || installing) return;
   if (!update.canInstall) { api.OpenURL(update.page); $('update').hidden = true; return; }
-  $('update-go').disabled = true;
+  installing = true;
+  $('update-go').disabled = $('update-btn').disabled = true;
+  $('update-btn').textContent = 'Downloading…';
   $('update-text').textContent = `Downloading ruben-term ${update.latest}… the app will restart.`;
   try { await api.InstallUpdate(); } catch (err) {
     toast(err);
-    $('update-go').disabled = false;
+    installing = false;
+    $('update-go').disabled = $('update-btn').disabled = false;
     $('update-text').textContent = `ruben-term ${update.latest} is available (you have ${update.current}).`;
+    renderVersion();
   }
-});
+}
 
 // ───────────────────────── start ─────────────────────────
 

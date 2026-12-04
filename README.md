@@ -95,8 +95,9 @@ choose **Open**. The macOS version hasn't been tested on a real Mac yet.
 ruben-term checks for a new version when it starts and every few hours after that.
 When one is out, it shows a message at the bottom right. On Windows, **Update now**
 installs the new version and reopens the app with your tabs as they were. On macOS
-the button opens the download page. You can also check by hand: open the command
-palette and choose *Check for updates*.
+the button opens the download page. The new version also gets a button in the top
+bar (**Update to …**) that does the same. To check by hand, click ↻ in the top bar or
+choose *Check for updates* in the command palette.
 
 ## For developers
 
