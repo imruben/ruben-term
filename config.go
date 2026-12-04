@@ -40,7 +40,29 @@ type Config struct {
 	// name, or a folder (anything with a / in it: the programs that run in it).
 	HiddenPorts []string `json:"hiddenPorts"`
 	// RestoreTabs opens the tabs and panes of the last run, each in its folder.
-	RestoreTabs bool `json:"restoreTabs"`
+	RestoreTabs bool        `json:"restoreTabs"`
+	Git         GitSettings `json:"git"`
+}
+
+// GitSettings are the Git panel's options.
+type GitSettings struct {
+	// View is where a diff opens: "side" (in the side panel) or "overlay" (over the
+	// terminals).
+	View string `json:"view"`
+	// DiffStyle is "split" (side by side) or "inline" (one column).
+	DiffStyle string `json:"diffStyle"`
+	// Refresh is how often the panel looks for changes, in seconds (0: only when asked,
+	// and when the pane's folder changes).
+	Refresh int `json:"refresh"`
+	// SmartCommit commits everything when nothing is staged.
+	SmartCommit bool `json:"smartCommit"`
+	// ConfirmPush asks before push and sync.
+	ConfirmPush bool `json:"confirmPush"`
+	// GitHub shows workflow runs and releases (needs the gh command).
+	GitHub   bool `json:"github"`
+	WordWrap bool `json:"wordWrap"`
+	// PanelWidth is the width of the side panel while it shows Git.
+	PanelWidth int `json:"panelWidth"`
 }
 
 // Server is an SSH host kept in config.json, so it does not need ~/.ssh/config.
@@ -72,6 +94,10 @@ func defaultConfig() Config {
 		Servers:      []Server{},
 		HiddenPorts:  []string{},
 		RestoreTabs:  true,
+		Git: GitSettings{
+			View: "side", DiffStyle: "split", Refresh: 5, SmartCommit: true,
+			ConfirmPush: true, GitHub: true, WordWrap: false, PanelWidth: 520,
+		},
 	}
 }
 
@@ -130,9 +156,25 @@ func normalize(cfg Config) Config {
 		cfg.Theme = def.Theme
 	}
 	switch cfg.Panel {
-	case "", "ports", "ssh", "projects":
+	case "", "ports", "ssh", "projects", "git":
 	default:
 		cfg.Panel = ""
+	}
+	switch cfg.Git.View {
+	case "side", "overlay":
+	default:
+		cfg.Git.View = def.Git.View
+	}
+	switch cfg.Git.DiffStyle {
+	case "split", "inline":
+	default:
+		cfg.Git.DiffStyle = def.Git.DiffStyle
+	}
+	if cfg.Git.Refresh < 0 || cfg.Git.Refresh > 3600 {
+		cfg.Git.Refresh = def.Git.Refresh
+	}
+	if cfg.Git.PanelWidth < 280 || cfg.Git.PanelWidth > 2000 {
+		cfg.Git.PanelWidth = def.Git.PanelWidth
 	}
 	if cfg.Colors == nil {
 		cfg.Colors = map[string]string{}

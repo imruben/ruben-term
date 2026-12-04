@@ -92,6 +92,37 @@ bindkey '^[[3~' delete-char     '^[[3;5~' kill-word          # Del / Ctrl+Del
 bindkey '^H' backward-kill-word                              # Ctrl+Backspace
 bindkey '^[[Z' reverse-menu-complete                         # Shift+Tab
 
+# Shift+arrows select text, like in an editor: typing replaces the selection, Backspace /
+# Del delete it, any other key drops it and does what it always does. The rt-select keymap
+# is only on while something is selected.
+_rt_select() {
+  (( REGION_ACTIVE )) || { zle set-mark-command -w; zle -K rt-select }
+  zle ${WIDGET#rt-select-} -w
+}
+_rt_select_drop() {
+  if [[ $KEYS == [[:print:]] ]]; then zle kill-region -w; else zle deactivate-region -w; fi
+  zle -K main
+  zle -U "$KEYS"                       # the key again, now in the normal keymap
+}
+_rt_select_kill() { zle kill-region -w; zle -K main }
+zle -N _rt_select_drop
+zle -N _rt_select_kill
+bindkey -N rt-select
+bindkey -M rt-select -R '^@'-'^?' _rt_select_drop
+() {
+  local seq w
+  for seq w in \
+    '^[[1;2D' backward-char  '^[[1;2C' forward-char  \
+    '^[[1;2A' up-line        '^[[1;2B' down-line     \
+    '^[[1;2H' beginning-of-line  '^[[1;2F' end-of-line  \
+    '^[[1;4D' backward-word  '^[[1;4C' forward-word; do   # Shift+Alt: by word
+    zle -N rt-select-$w _rt_select
+    bindkey -M emacs $seq rt-select-$w
+    bindkey -M rt-select $seq rt-select-$w
+  done
+  bindkey -M rt-select '^?' _rt_select_kill '^H' _rt_select_kill '^[[3~' _rt_select_kill
+}
+
 # ── prompt: folder, git branch, ❯ (red after a failed command) ──
 zstyle ':vcs_info:*' enable git
 zstyle ':vcs_info:git:*' check-for-changes true

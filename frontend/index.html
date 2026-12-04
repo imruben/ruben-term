@@ -35,6 +35,7 @@
       <button class="view-btn" data-view="ports" aria-pressed="false">Ports</button>
       <button class="view-btn" data-view="ssh" aria-pressed="false">SSH</button>
       <button class="view-btn" data-view="projects" aria-pressed="false">Projects</button>
+      <button class="view-btn" data-view="git" aria-pressed="false">Git</button>
     </div>
     <div id="win" hidden>
       <button id="win-min" title="Minimise" aria-label="Minimise"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1 5h8"/></svg></button>
@@ -66,6 +67,37 @@
         <input id="projects-filter" type="text" placeholder="Filter" spellcheck="false" autocomplete="off" aria-label="Filter projects">
         <div id="projects"></div>
       </section>
+      <section class="view" id="v-git" hidden aria-label="Git">
+        <div class="git-side">
+          <h2><span>Git</span><span class="count" id="git-count"></span><span class="grow"></span>
+            <button type="button" id="git-refresh" class="icon-btn small" title="Refresh" aria-label="Refresh"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v2.6h-2.6"/></svg></button>
+            <button type="button" id="git-more" class="icon-btn small" data-menu title="More git commands" aria-label="More git commands"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h.01M8 8h.01M12.5 8h.01" style="stroke-width: 2.4"/></svg></button>
+          </h2>
+          <div id="git-repo" hidden>
+            <div class="git-bar">
+              <button type="button" id="git-branch" class="git-branch" data-menu title="Switch branch"></button>
+              <button type="button" id="git-sync" class="git-sync"></button>
+            </div>
+            <div class="git-commit">
+              <textarea id="git-msg" rows="2" spellcheck="true" aria-label="Commit message"></textarea>
+              <div class="git-commit-btns">
+                <button type="button" id="git-commit" class="btn primary">Commit</button>
+                <button type="button" id="git-commit-more" class="btn primary icon" data-menu title="More ways to commit" aria-label="More ways to commit"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6.5l4 4 4-4"/></svg></button>
+              </div>
+            </div>
+          </div>
+          <div id="git-lists"></div>
+        </div>
+        <div class="git-diff" hidden>
+          <div class="git-diff-head">
+            <button type="button" id="git-back" class="icon-btn small" title="Back to the list (Esc)" aria-label="Back to the list"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 4l-4 4 4 4"/></svg></button>
+            <div id="git-diff-title" class="git-diff-title"></div>
+            <div class="git-diff-tools" id="git-diff-tools"></div>
+          </div>
+          <div id="git-editor"></div>
+        </div>
+      </section>
+      <div id="panel-grip" hidden title="Drag to resize"></div>
     </aside>
   </main>
 
@@ -107,6 +139,19 @@
     </div>
   </div>
 
+  <!-- questions and small forms (git: push, tags, releases) -->
+  <div id="dialog" hidden>
+    <form class="dialog-box" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
+      <header class="settings-head"><h1 id="dialog-title"></h1></header>
+      <div id="dialog-body"></div>
+      <footer class="settings-foot">
+        <span class="grow"></span>
+        <button type="button" id="dialog-cancel" class="btn">Cancel</button>
+        <button type="submit" id="dialog-ok" class="btn primary">OK</button>
+      </footer>
+    </form>
+  </div>
+
   <div id="toast" hidden role="status"></div>
 
   <!-- a newer release: shown by checkUpdate() in app.js -->
@@ -130,6 +175,7 @@
   <script src="vendor/addon-web-links.js"></script>
   <script src="vendor/addon-unicode11.js"></script>
   <script src="vendor/addon-serialize.js"></script>
+  <script src="vendor/codemirror.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

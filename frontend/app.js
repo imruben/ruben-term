@@ -129,6 +129,7 @@ function applyLook() {
     p.term.options.cursorBlink = cfg.cursorBlink;
     fitPane(p);
   }
+  if (git.view && git.diff && !git.dirty) buildEditor(false);
 }
 systemDark.addEventListener('change', () => { if (cfg && cfg.theme === 'system') applyLook(); });
 
@@ -234,8 +235,10 @@ async function startPane(p, opts) {
   term.parser.registerOscHandler(7, (data) => {
     const m = /^file:\/\/[^/]*(\/.*)$/.exec(data);
     if (m) {
+      const was = p.cwd;
       try { p.cwd = decodeURIComponent(m[1]); } catch (_) { p.cwd = m[1]; }
       renderTab(p.tab);
+      if (p === cur() && p.cwd !== was) gitSoon(true);
     }
     return true;
   });
@@ -245,6 +248,7 @@ async function startPane(p, opts) {
     if (data === 'idle') p.running = '';
     else if (data.startsWith('run;')) p.running = data.slice(4).trim();
     if (p.running !== was) saveSoon();
+    if (data === 'idle' && was && p.tab === activeTab) gitSoon(true);   // a command ended: files may have changed
     return true;
   });
   // OSC 52: programs that own the mouse (Claude Code, opencode, vim, tmux…) copy by sending
@@ -363,6 +367,7 @@ function setFocused(p) {
   tab.focused = p;
   renderTab(tab);
   if (tab === activeTab && before !== p.profileId) refreshPanel();
+  else if (tab === activeTab) gitSoon();
 }
 function focusPane(p) {
   setFocused(p);
@@ -671,7 +676,7 @@ function activate(tab) {
     tab.view.classList.add('active');
     tab.el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     closeFind();
-    if (before !== tab.focused.profileId) refreshPanel();
+    if (before !== tab.focused.profileId) refreshPanel(); else gitSoon();
     saveSoon();
   }
   focusPane(tab.focused);
@@ -843,7 +848,7 @@ function paste(p) {
 // ───────────────────────── keys ─────────────────────────
 
 const ARROWS = { ArrowLeft: 'focusLeft', ArrowRight: 'focusRight', ArrowUp: 'focusUp', ArrowDown: 'focusDown' };
-const VIEWS = ['ports', 'ssh', 'projects'];
+const VIEWS = ['ports', 'ssh', 'projects', 'git'];
 
 // The app's own shortcuts. macOS uses ⌘; Windows and Linux use Ctrl+Shift, so that
 // Ctrl+C, Ctrl+R, Ctrl+W… keep going to the shell. Ctrl+Alt is only ours with the
@@ -855,7 +860,7 @@ function shortcut(ev) {
   const code = ev.code;
   if (ev.ctrlKey && !ev.altKey && !ev.metaKey && k === 'Tab') return ev.shiftKey ? 'prev' : 'next';
   if (isMac) {
-    if (ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey && /^Digit[1-3]$/.test(code)) return VIEWS[code.slice(5) - 1];
+    if (ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey && /^Digit[1-4]$/.test(code)) return VIEWS[code.slice(5) - 1];
     if (!ev.metaKey || ev.ctrlKey) return null;
     if (ev.altKey) return !ev.shiftKey && ARROWS[k] ? ARROWS[k] : null;
     if (ev.shiftKey) {
@@ -871,7 +876,7 @@ function shortcut(ev) {
   if (ev.ctrlKey && ev.altKey && !ev.shiftKey && !ev.metaKey) return ARROWS[k] || null;
   if (!ev.ctrlKey || ev.altKey || ev.metaKey) return null;
   if (ev.shiftKey) {
-    if (/^Digit[1-3]$/.test(code)) return VIEWS[code.slice(5) - 1];
+    if (/^Digit[1-4]$/.test(code)) return VIEWS[code.slice(5) - 1];
     if (k === 'Enter') return 'zoom';
     if (k === 'ArrowLeft') return 'prev';
     if (k === 'ArrowRight') return 'next';
@@ -906,7 +911,7 @@ function run(action) {
     case 'zoom': toggleZoom(); break;
     case 'palette': togglePalette(); break;
     case 'panel': showView(view ? '' : lastView); break;
-    case 'ports': case 'ssh': case 'projects': showView(view === action ? '' : action); break;
+    case 'ports': case 'ssh': case 'projects': case 'git': showView(view === action ? '' : action); break;
     case 'find': openFind(); break;
     case 'copy': if (p) copySelection(p); break;
     case 'paste': if (p) paste(p); break;
@@ -944,6 +949,7 @@ function onTermKey(p, ev) {
 // The same shortcuts when the focus is somewhere else (a panel, the bar).
 window.addEventListener('keydown', (ev) => {
   if (ev.target.closest && ev.target.closest('.xterm')) return;   // the terminal handles its own
+  if (!$('dialog').hidden) return;                        // so does a dialog
   if (!$('settings').hidden) {                            // the dialog keeps its keys
     if (ev.key === 'Escape') { ev.preventDefault(); closeSettings(); return; }
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') { ev.preventDefault(); saveSettings(); return; }
@@ -957,6 +963,12 @@ window.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape') {
     if (!$('palette').hidden) { closePalette(); return; }
     if (!$('menu').hidden) { closeMenu(); return; }
+    if (view === 'git' && $('panel').contains(ev.target)) {
+      if (ev.target.closest('.cm-editor') && ev.target.closest('.cm-editor').querySelector('.cm-panels')) return;   // its search box
+      ev.preventDefault();
+      if (git.open) { closeDiff(); return; }
+      if (git.wide) { showView(''); return; }
+    }
     if (!$('find').hidden) closeFind();
     if (ev.target.id === 'projects-filter' && ev.target.value) { ev.target.value = ''; renderProjects(); return; }
     if (cur()) cur().term.focus();
@@ -1038,7 +1050,7 @@ function openMenu(anchor, items) {
   menu.querySelector('button').focus();
 }
 window.addEventListener('mousedown', (ev) => {
-  if (!$('menu').hidden && !ev.target.closest('#menu') && !ev.target.closest('#profile-btn')) closeMenu();
+  if (!$('menu').hidden && !ev.target.closest('#menu') && !ev.target.closest('#profile-btn, [data-menu]')) closeMenu();
 }, true);
 
 $('new-tab').addEventListener('click', () => run('new'));
@@ -1057,7 +1069,7 @@ $('bar').addEventListener('dblclick', (ev) => {       // like a title bar
 $('tabs').addEventListener('wheel', (ev) => {
   if (ev.deltaY) { stepTab(ev.deltaY > 0 ? 1 : -1); ev.preventDefault(); }
 }, { passive: false });
-window.addEventListener('focus', () => { if (view === 'ports') refreshPorts(); });
+window.addEventListener('focus', () => { if (view === 'ports') refreshPorts(); if (view === 'git') gitSoon(); });
 
 // ───────────────────────── side panels: ports · ssh · projects ─────────────────────────
 // One at a time, each with its own button and key. They look at the machine of the
@@ -1069,8 +1081,13 @@ let lastView = 'ports';     // what Ctrl+Shift+B opens again
 let portsTimer = 0;
 
 function showView(name) {
+  const was = view;
   view = VIEWS.includes(name) ? name : '';
   if (view) lastView = view;
+  if (was === 'git' && view !== 'git') { saveDiff(true); }
+  if (view === 'git' && was !== 'git') git.wide = cfg.git.view === 'overlay';
+  layoutGit();
+  restartGitTimer();
   $('panel').hidden = !view;
   for (const v of VIEWS) $('v-' + v).hidden = v !== view;
   document.querySelectorAll('.view-btn').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === view)));
@@ -1078,6 +1095,7 @@ function showView(name) {
   if (view === 'ports') portsTimer = setInterval(() => { if (document.hasFocus()) refreshPorts(); }, 4000);
   refreshPanel();
   if (view === 'projects') { $('projects-filter').focus(); $('projects-filter').select(); }
+  else if (view === 'git' && git.wide) focusPanel();
   else if (cur()) cur().term.focus();
 }
 
@@ -1087,6 +1105,7 @@ function refreshPanel() {
   if (view === 'ports') { renderPorts(); refreshPorts(); }
   if (view === 'ssh') { renderSSH(); loadSSH(pid); }
   if (view === 'projects') { renderProjects(); loadProjects(pid); }
+  if (view === 'git') { renderGit(); refreshGit(true); }
 }
 
 let portsBusy = false;
@@ -1303,7 +1322,7 @@ $('projects-filter').addEventListener('keydown', (ev) => {
 // The panel by keyboard: Ctrl+Alt+→ (⌘⌥→) from the rightmost pane comes in, ↑ ↓ go
 // from row to row, ← → between the buttons of a row, Enter presses one, Esc or
 // Ctrl+Alt+← (⌘⌥←) go back.
-const STOPS = '#projects-filter, .row .main, .group-head, .empty .link';
+const STOPS = '#projects-filter, .row button.main, .group-head, .empty .link';
 function focusPanel() {
   if (!view) return false;
   const first = $('v-' + view).querySelector(STOPS);
@@ -1314,6 +1333,7 @@ function focusPanel() {
 $('panel').addEventListener('keydown', (ev) => {
   if (ev.ctrlKey || ev.altKey || ev.metaKey || !view) return;
   const t = ev.target;
+  if (t.tagName === 'TEXTAREA' || t.closest('.cm-editor, .git-diff-head')) return;
   const typing = t.tagName === 'INPUT';
   if (ev.shiftKey) return;
   const row = t.closest('.row');
@@ -1351,6 +1371,1142 @@ function keepFocus(box, draw) {
   if (target) target.focus(); else if (cur()) cur().term.focus();
 }
 
+// ───────────────────────── git ─────────────────────────
+// The Git panel: the repo of the pane you are in, like VS Code's Source Control.
+// Staged changes compare the last commit with the index; changes compare the index
+// with the files, and that side can be edited (Ctrl+S saves). The diff opens in the
+// panel, or over the terminals (git.wide). GitHub runs and releases come from gh.
+
+const git = {
+  pid: '', dir: '', st: null, err: '', busy: false, again: false,
+  open: null,          // { file, staged }: the diff that is shown
+  diff: null,          // what GitDiff returned for it
+  view: null,          // the editor: a MergeView (split) or an EditorView (inline)
+  edit: null,          // the editor you type in
+  saved: '',           // the file as it is on disk, to know about unsaved edits
+  dirty: false,
+  wide: false,         // the panel covers the terminals
+  style: '',           // split | inline, for now (the setting is the default)
+  doing: '',           // a push, pull… that is running
+  msgs: new Map(),     // repo → the commit message being written
+  gh: new Map(),       // repo → GhInfo (or 'asking')
+  log: null, tags: null, releases: null, runs: null, extrasFor: '',
+  jobs: new Map(),     // run id → its jobs, for the runs that are unfolded
+  runsAt: 0,
+  allRuns: stored('rt.gitAllRuns', false),
+};
+let gitTimer = 0;
+let gitSoonTimer = 0;
+
+const gitFolded = () => stored('rt.gitFold', { history: true, tags: true, releases: true });
+const isStaged = (f) => f.kind === 'changed' && f.x !== '.';
+const isChanged = (f) => f.kind === 'untracked' || (f.kind === 'changed' && f.y !== '.');
+const baseName = (p) => p.slice(p.lastIndexOf('/') + 1);
+const gitRoot = () => (git.st && git.st.repo ? git.st.root : '');
+
+function ago(iso) {
+  const t = Date.parse(iso);
+  if (!t) return '';
+  const s = Math.max(0, (Date.now() - t) / 1000);
+  if (s < 60) return 'now';
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  if (s < 86400 * 30) return `${Math.floor(s / 86400)}d ago`;
+  return new Date(t).toLocaleDateString();
+}
+
+// Looks again a moment after something happened (a command ended, the folder changed).
+function gitSoon(full) {
+  if (view !== 'git') return;
+  clearTimeout(gitSoonTimer);
+  gitSoonTimer = setTimeout(() => refreshGit(full), 300);
+}
+function restartGitTimer() {
+  clearInterval(gitTimer);
+  if (view === 'git' && cfg.git.refresh > 0) {
+    gitTimer = setInterval(() => { if (document.hasFocus()) refreshGit(); }, cfg.git.refresh * 1000);
+  }
+}
+
+// full: the history, tags, releases and runs too.
+async function refreshGit(full) {
+  if (view !== 'git') return;
+  if (git.busy) { git.again = git.again === 'full' || full ? 'full' : 'yes'; return; }
+  const p = cur();
+  const pid = panelProfile();
+  const dir = (p && p.cwd) || '';
+  git.busy = true;
+  let moved = false;
+  try {
+    const st = await api.GitStatus(pid, dir);
+    moved = pid !== git.pid || st.root !== gitRoot();
+    if (moved && git.open) await closeDiff();
+    git.st = st;
+    git.err = '';
+  } catch (err) {
+    git.st = null;
+    git.err = String(err && err.message ? err.message : err);
+  } finally {
+    git.pid = pid;
+    git.dir = dir;
+    git.busy = false;
+  }
+  if (moved) {
+    git.log = git.tags = git.releases = git.runs = null;
+    git.jobs.clear();
+    $('git-msg').value = git.msgs.get(gitRoot()) || '';
+  }
+  renderGit();
+  if (gitRoot()) {
+    if (full || moved) loadGitExtras();
+    if (git.open) reloadDiff();
+  }
+  if (git.again) {
+    const again = git.again;
+    git.again = '';
+    refreshGit(again === 'full');
+  }
+}
+
+// The history and tags, and from GitHub the releases and runs (of the sections that
+// are unfolded).
+async function loadGitExtras() {
+  const root = gitRoot();
+  const pid = git.pid;
+  if (!root) return;
+  const fold = gitFolded();
+  const same = () => root === gitRoot() && pid === git.pid;
+  const jobs = [];
+  if (!fold.history) jobs.push(api.GitLog(pid, root).then((l) => { if (same()) git.log = l; }));
+  if (!fold.tags) jobs.push(api.GitTags(pid, root).then((t) => { if (same()) git.tags = t; }));
+  if (cfg.git.github) jobs.push(ghInfo(pid, root).then((info) => {
+    if (!info.ready || !same()) return null;
+    const more = [];
+    if (!fold.releases) more.push(api.GhReleases(pid, root).then((r) => { if (same()) git.releases = r; }));
+    if (!fold.actions) more.push(loadRuns());
+    return Promise.allSettled(more);
+  }));
+  await Promise.allSettled(jobs);
+  if (same()) renderGit();
+}
+async function ghInfo(pid, root) {
+  const k = pid + '\n' + root;
+  const known = git.gh.get(k);
+  if (known && known.then) return known;
+  if (known) return known;
+  const asking = api.GhInfo(pid, root).then((info) => { git.gh.set(k, info); return info; });
+  git.gh.set(k, asking);
+  return asking;
+}
+const ghKnown = () => {
+  const info = git.gh.get(git.pid + '\n' + gitRoot());
+  return info && !info.then ? info : null;
+};
+async function loadRuns() {
+  const root = gitRoot();
+  const pid = git.pid;
+  const info = ghKnown();
+  if (!root || !info || !info.ready) return;
+  git.runsAt = Date.now();
+  try {
+    const runs = await api.GhRuns(pid, root, git.allRuns ? '' : (git.st.branch || ''));
+    if (root !== gitRoot()) return;
+    git.runs = runs;
+    for (const id of git.jobs.keys()) {      // the unfolded ones that still run: their jobs too
+      const r = runs.find((x) => x.databaseId === id);
+      if (r && r.status !== 'completed') loadJobs(id, true);
+    }
+  } catch (err) {
+    git.runs = git.runs || [];
+  }
+  renderGit();
+}
+async function loadJobs(id, quiet) {
+  try {
+    const jobs = await api.GhJobs(git.pid, gitRoot(), id);
+    if (git.jobs.has(id)) git.jobs.set(id, jobs);
+  } catch (err) { if (!quiet) toast(err); }
+  renderGit();
+}
+const runActive = (r) => r.status !== 'completed';
+// Workflow runs: every 10 seconds while one runs, every minute otherwise.
+setInterval(() => {
+  if (view !== 'git' || !document.hasFocus() || gitFolded().actions || !cfg.git.github) return;
+  const live = (git.runs || []).some(runActive);
+  if (live || Date.now() - git.runsAt > 60000) loadRuns();
+}, 10000);
+
+// ── drawing ──
+
+function layoutGit() {
+  const on = view === 'git';
+  const panel = $('panel');
+  panel.classList.toggle('git', on);
+  panel.classList.toggle('wide', on && git.wide);
+  panel.style.width = on && !git.wide ? `${cfg.git.panelWidth}px` : '';
+  $('panel-grip').hidden = !on || git.wide;
+  const showDiff = on && (!!git.open || git.wide);
+  document.querySelector('#v-git .git-side').hidden = on && !git.wide && !!git.open;
+  document.querySelector('#v-git .git-diff').hidden = !showDiff;
+  if (showDiff && !git.open) {
+    $('git-diff-title').replaceChildren();
+    $('git-diff-tools').replaceChildren(gitTool('M4 4l8 8M12 4l-8 8', 'Close (Esc)', () => showView('')));
+    $('git-back').hidden = true;
+    $('git-editor').replaceChildren(el('div', { class: 'git-note', text: gitRoot() ? 'Pick a file to see what changed.' : '' }));
+  }
+}
+
+function gitTool(path, title, onclick, props) {
+  return el('button', Object.assign({ type: 'button', class: 'icon-btn small', title, 'aria-label': title, onclick }, props || {}), icon(path));
+}
+function gitAct(path, title, onclick, cls) {
+  return el('button', { type: 'button', class: 'act icon-act' + (cls ? ' ' + cls : ''), title, 'aria-label': title, onclick }, icon(path));
+}
+const ICON = {
+  plus: 'M8 3v10M3 8h10',
+  minus: 'M3 8h10',
+  undo: 'M5.5 4.5L3 7l2.5 2.5M3 7h6.5a3 3 0 0 1 0 6H7',
+  open: 'M9 3h4v4M13 3L7.5 8.5M11 9.5V13H3V5h3.5',
+  up: 'M8 13V3M4 7l4-4 4 4',
+  down: 'M8 3v10M4 9l4 4 4-4',
+  trash: 'M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5',
+  edit: 'M10.5 3l2.5 2.5L6 12.5H3.5V10z',
+  play: 'M5 3.5v9l7-4.5z',
+  stop: 'M4.5 4.5h7v7h-7z',
+  branch: 'M5 3v10M5 9c0-2 6-1 6-4.5M11 3v1.5',
+  prev: 'M4 9.5l4-4 4 4',
+  next: 'M4 6.5l4 4 4-4',
+  prevFile: 'M8 13V3M4 7l4-4 4 4M3 13h10',
+  nextFile: 'M8 3v10M4 9l4 4 4-4M3 3h10',
+  split: 'M2.5 3.5h11v9h-11zM8 3.5v9',
+  inline: 'M2.5 3.5h11v9h-11zM2.5 8h11',
+  wide: 'M3 6V3h3M13 6V3h-3M3 10v3h3M13 10v3h-3',
+  narrow: 'M6 3v3H3M10 3v3h3M6 13v-3H3M10 13v-3h3',
+  save: 'M3 3h8l2 2v8H3zM5.5 3v3h4.5V3M5.5 13v-4h5v4',
+  x: 'M4 4l8 8M12 4l-8 8',
+};
+
+// The branch bar, the commit box and the lists.
+function renderGit() {
+  if (view !== 'git') return;
+  const st = git.st;
+  const repo = !!(st && st.repo);
+  $('git-repo').hidden = !repo;
+  $('git-count').textContent = repo && st.files.length ? String(st.files.length) : '';
+  const box = $('git-lists');
+  layoutGit();
+  if (!repo) {
+    const p = cur();
+    const text = git.err ? git.err : !st ? 'looking…'
+      : !(p && p.cwd) ? 'This pane does not say which folder it is in.' : `${shortPath(p.cwd)} is not in a git repo.`;
+    box.replaceChildren(el('div', { class: 'empty', text }));
+    return;
+  }
+  renderGitBar();
+  keepFocus(box, () => box.replaceChildren(...gitLists()));
+  if (git.open) renderDiffHead();
+}
+
+function renderGitBar() {
+  const st = git.st;
+  if (!st || !st.repo) return;
+  const b = $('git-branch');
+  b.replaceChildren(icon(ICON.branch), el('span', { text: st.branch || `detached at ${st.commit || '?'}` }));
+  b.title = st.upstream ? `${st.branch} → ${st.upstream} · switch branch` : 'Switch branch';
+  const s = $('git-sync');
+  s.classList.toggle('busy', !!git.doing);
+  s.disabled = !!git.doing;
+  if (git.doing) {
+    s.replaceChildren(icon('M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v2.6h-2.6'), el('span', { text: GIT_LABEL[git.doing] + '…' }));
+    s.title = 'Working…';
+  } else if (!st.branch) {
+    s.replaceChildren(el('span', { text: 'Fetch' }));
+    s.title = 'git fetch';
+  } else if (!st.upstream) {
+    s.replaceChildren(icon(ICON.up), el('span', { text: 'Publish' }));
+    s.title = `Push ${st.branch} to the remote and track it`;
+  } else {
+    s.replaceChildren(icon(ICON.down), el('span', { text: String(st.behind) }), icon(ICON.up), el('span', { text: String(st.ahead) }));
+    s.title = st.ahead || st.behind ? `${st.behind} to pull, ${st.ahead} to push · click to sync` : `Up to date with ${st.upstream} (as of the last fetch) · click to fetch`;
+  }
+  const staged = st.files.some(isStaged);
+  $('git-msg').placeholder = `Message (${isMac ? '⌘' : 'Ctrl+'}Enter to commit on "${st.branch || 'HEAD'}")`;
+  $('git-commit').textContent = staged || !cfg.git.smartCommit || !st.files.length ? 'Commit' : 'Commit all';
+  $('git-commit').title = staged ? 'Commit the staged changes' : cfg.git.smartCommit ? 'Nothing is staged: commit every change' : 'Stage changes first';
+}
+
+function gitGroup(key, title, count, acts, rows, opts) {
+  const fold = gitFolded();
+  const open = opts && opts.open !== undefined ? opts.open : !fold[key];
+  const head = el('div', { class: 'git-group', 'data-k': 'group:' + key },
+    el('button', {
+      class: 'group-head', 'aria-expanded': String(open), title: open ? 'Fold' : 'Unfold',
+      onclick: () => {
+        const f = gitFolded();
+        f[key] = open;
+        store('rt.gitFold', f);
+        renderGit();
+        if (!f[key] && ['history', 'tags', 'releases', 'actions'].includes(key)) loadGitExtras();
+      },
+    }, icon('M4 6.5l4 4 4-4'), el('span', { text: title }), count !== '' ? el('span', { class: 'count', text: String(count) }) : null),
+    acts && acts.length ? el('div', { class: 'acts' }, ...acts) : null);
+  if (!open) return [head];
+  return [head, rows];
+}
+
+const MAX_ROWS = 400;
+function fileRows(files, staged) {
+  const shown = files.slice(0, MAX_ROWS).map((f) => gitFileRow(f, staged));
+  if (files.length > MAX_ROWS) shown.push(el('li', { class: 'empty', text: `and ${files.length - MAX_ROWS} more` }));
+  return el('ul', { class: 'rows' }, ...shown);
+}
+
+function gitFileRow(f, staged) {
+  const letter = f.kind === 'conflict' ? '!' : f.kind === 'untracked' ? 'U' : staged ? f.x : f.y;
+  const name = baseName(f.path);
+  const dir = f.path.length > name.length ? f.path.slice(0, -name.length - 1) : '';
+  const sel = git.open && git.open.file.path === f.path && git.open.staged === staged;
+  const root = gitRoot();
+  const acts = [];
+  if (staged) {
+    acts.push(gitAct(ICON.minus, 'Unstage', () => gitDo(() => api.GitUnstage(git.pid, root, [f.path]))));
+  } else {
+    acts.push(gitAct(ICON.undo, f.kind === 'untracked' ? 'Delete this new file' : 'Discard the changes', (ev) => armed2(ev, () => discard([f]))));
+    acts.push(gitAct(ICON.plus, f.kind === 'conflict' ? 'Mark as resolved (stage)' : 'Stage', () => gitDo(() => api.GitStage(git.pid, root, [f.path]))));
+  }
+  return el('li', { class: 'row git-file' + (sel ? ' sel' : ''), 'data-k': (staged ? 's:' : 'w:') + f.path },
+    el('button', { class: 'main', title: (f.orig ? `${f.orig} → ` : '') + f.path, onclick: () => openDiff(f, staged) },
+      el('span', { class: 'name' + (letter === 'D' ? ' gone' : ''), text: name }),
+      dir ? el('span', { class: 'sub', text: dir }) : null),
+    el('div', { class: 'acts' }, ...acts),
+    el('span', { class: 'st st-' + (letter === '!' ? 'C' : letter), text: letter, title: GIT_STATE[letter] || '' }));
+}
+const GIT_STATE = { M: 'modified', A: 'added', D: 'deleted', R: 'renamed', C: 'copied', U: 'untracked', T: 'type changed', '!': 'conflict' };
+
+// A button that asks "sure?" first: the second click within 3 seconds does it.
+function armed2(ev, run) {
+  const b = ev.currentTarget;
+  if (!b.classList.contains('armed')) {
+    b.classList.add('armed');
+    b.title = 'Click again to confirm';
+    setTimeout(() => { b.classList.remove('armed'); }, 3000);
+    return;
+  }
+  b.classList.remove('armed');
+  run();
+}
+
+async function discard(files) {
+  const tracked = files.filter((f) => f.kind !== 'untracked').map((f) => f.path);
+  const untracked = files.filter((f) => f.kind === 'untracked').map((f) => f.path);
+  if (git.open && files.some((f) => f.path === git.open.file.path)) { git.dirty = false; await closeDiff(true); }
+  gitDo(() => api.GitDiscard(git.pid, gitRoot(), tracked, untracked));
+}
+
+// Runs a git call and looks again; an error is shown.
+async function gitDo(call, done, full) {
+  try {
+    await call();
+    if (done) toast(done, true);
+  } catch (err) {
+    toast(err);
+  }
+  await refreshGit(full);
+}
+
+function gitLists() {
+  const st = git.st;
+  const root = gitRoot();
+  const conflicts = st.files.filter((f) => f.kind === 'conflict');
+  const staged = st.files.filter(isStaged);
+  const changes = st.files.filter((f) => f.kind !== 'conflict' && isChanged(f));
+  const out = [];
+  if (!st.files.length) out.push(el('div', { class: 'empty', text: 'No changes.' }));
+  if (conflicts.length) {
+    out.push(...gitGroup('conflicts', 'Merge conflicts', conflicts.length, [], fileRows(conflicts, false), { open: true }));
+  }
+  if (staged.length) {
+    out.push(...gitGroup('staged', 'Staged changes', staged.length, [
+      gitAct(ICON.minus, 'Unstage all', () => gitDo(() => api.GitUnstage(git.pid, root, []))),
+    ], fileRows(staged, true)));
+  }
+  if (changes.length) {
+    out.push(...gitGroup('changes', 'Changes', changes.length, [
+      gitAct(ICON.undo, 'Discard all changes', (ev) => armed2(ev, () => discard(changes))),
+      gitAct(ICON.plus, 'Stage all', () => gitDo(() => api.GitStage(git.pid, root, changes.map((f) => f.path)))),
+    ], fileRows(changes, false)));
+  }
+  out.push(...historyGroup(), ...tagsGroup());
+  if (cfg.git.github) out.push(...githubGroups());
+  return out;
+}
+
+function historyGroup() {
+  const log = git.log;
+  const rows = el('ul', { class: 'rows' }, ...(!log ? [el('li', { class: 'empty', text: 'looking…' })]
+    : !log.length ? [el('li', { class: 'empty', text: 'No commits yet.' })]
+      : log.map((c) => el('li', { class: 'row', 'data-k': 'c:' + c.hash },
+        el('button', {
+          class: 'main', title: `${c.subject}\n${c.author} · ${c.when}${c.refs ? '\n' + c.refs : ''}\nClick to copy ${c.hash}`,
+          onclick: () => { rt.ClipboardSetText(c.hash); toast(`Copied ${c.hash}`, true); },
+        },
+        el('span', { class: 'hash', text: c.hash }),
+        el('span', { class: 'name', text: c.subject }),
+        c.refs ? el('span', { class: 'refs', text: c.refs.replace(/HEAD -> /, '').split(', ').filter((r) => r !== 'HEAD')[0] || '' }) : null)))));
+  return gitGroup('history', 'History', '', [], rows);
+}
+
+function tagsGroup() {
+  const tags = git.tags;
+  const rows = el('ul', { class: 'rows' }, ...(!tags ? [el('li', { class: 'empty', text: 'looking…' })]
+    : !tags.length ? [el('li', { class: 'empty', text: 'No tags.' })]
+      : tags.map((t) => el('li', { class: 'row', 'data-k': 't:' + t.name },
+        el('button', {
+          class: 'main', title: `${t.name} · ${t.annotated ? 'annotated' : 'lightweight'} · ${t.commit} · ${t.when}${t.message ? '\n' + t.message : ''}\nClick to copy the name`,
+          onclick: () => { rt.ClipboardSetText(t.name); toast(`Copied ${t.name}`, true); },
+        }, el('span', { class: 'name', text: t.name }), el('span', { class: 'sub', text: t.when })),
+        el('div', { class: 'acts' },
+          gitAct(ICON.up, 'Push this tag', () => pushTag(t.name)),
+          gitAct(ICON.edit, 'Edit, rename or move', () => tagDialog(t)),
+          gitAct(ICON.trash, 'Delete', () => deleteTag(t), 'danger'))))));
+  return gitGroup('tags', 'Tags', tags && tags.length ? tags.length : '', [
+    gitAct(ICON.down, 'Fetch tags', () => gitSync('fetchTags')),
+    gitAct(ICON.up, 'Push all tags', () => gitSync('pushTags')),
+    gitAct(ICON.plus, 'New tag', () => tagDialog(null)),
+  ], rows);
+}
+
+function githubGroups() {
+  const info = ghKnown();
+  if (!info) return gitGroup('github', 'GitHub', '', [], el('div', { class: 'empty', text: 'looking…' }), { open: true });
+  if (!info.ready) {
+    const note = el('div', { class: 'empty' });
+    if (info.problem === 'missing') {
+      note.append('Install the GitHub CLI (gh) to see Actions and releases. ',
+        el('button', { class: 'link', text: 'cli.github.com', onclick: () => api.OpenURL('https://cli.github.com') }));
+    } else if (info.problem === 'auth') {
+      note.append('Log in to GitHub to see Actions and releases. ',
+        el('button', { class: 'link', text: 'Run gh auth login', onclick: () => openTab({ profileId: git.pid, cwd: gitRoot(), run: 'gh auth login' }) }));
+    } else {
+      note.title = info.error || '';
+      note.append('This repo is not on GitHub, or gh cannot reach it.');
+    }
+    return gitGroup('github', 'GitHub', '', [], note, { open: true });
+  }
+  return [...releasesGroup(info), ...actionsGroup(info)];
+}
+
+function releasesGroup(info) {
+  const rels = git.releases;
+  const rows = el('ul', { class: 'rows' }, ...(!rels ? [el('li', { class: 'empty', text: 'looking…' })]
+    : !rels.length ? [el('li', { class: 'empty', text: 'No releases.' })]
+      : rels.map((r) => {
+        const page = `${info.url}/releases/tag/${encodeURIComponent(r.tagName)}`;
+        const badge = r.isDraft ? 'draft' : r.isPrerelease ? 'pre-release' : r.isLatest ? 'latest' : '';
+        return el('li', { class: 'row', 'data-k': 'r:' + r.tagName },
+          el('button', { class: 'main', title: `${r.name || r.tagName} · ${r.tagName}\nOpen on GitHub`, onclick: () => api.OpenURL(page) },
+            el('span', { class: 'name', text: r.name || r.tagName }),
+            badge ? el('span', { class: 'badge' + (badge === 'latest' ? ' on' : ''), text: badge }) : null,
+            el('span', { class: 'sub', text: ago(r.publishedAt || r.createdAt) })),
+          el('div', { class: 'acts' }, gitAct(ICON.trash, 'Delete this release', () => deleteRelease(r), 'danger')));
+      })));
+  return gitGroup('releases', 'Releases', '', [
+    gitAct(ICON.open, 'Open the releases page', () => api.OpenURL(info.url + '/releases')),
+    gitAct(ICON.plus, 'New release', () => releaseDialog(info)),
+  ], rows);
+}
+
+const RUN_ICON = { ok: 'M3.5 8.5l3 3 6-7', fail: 'M4.5 4.5l7 7M11.5 4.5l-7 7', skip: 'M4 8h8' };
+function runState(x) {
+  if (x.status !== 'completed') return x.status === 'in_progress' ? 'run' : 'wait';
+  return x.conclusion === 'success' ? 'ok' : x.conclusion === 'skipped' || x.conclusion === 'cancelled' || x.conclusion === 'neutral' ? 'skip' : 'fail';
+}
+function runDot(x) {
+  const s = runState(x);
+  const dot = el('span', { class: 'run-st ' + s, title: x.status === 'completed' ? x.conclusion : x.status.replace('_', ' ') });
+  if (RUN_ICON[s]) dot.append(icon(RUN_ICON[s]));
+  return dot;
+}
+function actionsGroup(info) {
+  const runs = git.runs;
+  const items = !runs ? [el('li', { class: 'empty', text: 'looking…' })]
+    : !runs.length ? [el('li', { class: 'empty', text: git.allRuns ? 'No workflow runs.' : 'No runs for this branch.' })]
+      : runs.flatMap((r) => {
+        const id = r.databaseId;
+        const open = git.jobs.has(id);
+        const acts = [gitAct(ICON.open, 'Open on GitHub', () => api.OpenURL(r.url))];
+        if (runActive(r)) acts.push(gitAct(ICON.stop, 'Cancel', (ev) => armed2(ev, () => runAction(r, 'cancel')), 'danger'));
+        else {
+          if (r.conclusion === 'failure') acts.push(gitAct(ICON.play, 'Re-run the failed jobs', () => runAction(r, 'rerunFailed')));
+          acts.push(gitAct('M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v2.6h-2.6', 'Re-run all jobs', () => runAction(r, 'rerun')));
+        }
+        const row = el('li', { class: 'row run', 'data-k': 'run:' + id },
+          el('button', {
+            class: 'main', 'aria-expanded': String(open), title: `${r.displayTitle}\n${r.workflowName} #${r.number} · ${r.event} · ${r.headBranch}\n${open ? 'Hide' : 'Show'} the jobs`,
+            onclick: () => {
+              if (git.jobs.has(id)) git.jobs.delete(id); else { git.jobs.set(id, null); loadJobs(id); }
+              renderGit();
+            },
+          },
+          runDot(r),
+          el('span', { class: 'name', text: r.displayTitle }),
+          el('span', { class: 'sub', text: `${r.workflowName} · ${git.allRuns ? r.headBranch + ' · ' : ''}${ago(r.createdAt)}` })),
+          el('div', { class: 'acts' }, ...acts));
+        if (!open) return [row];
+        const jobs = git.jobs.get(id);
+        const sub = !jobs ? [el('li', { class: 'empty job', text: 'looking…' })]
+          : jobs.flatMap((j) => {
+            const steps = runState(j) === 'ok' ? [] : (j.steps || []).filter((s) => runState(s) !== 'ok' || j.status !== 'completed');
+            return [el('li', { class: 'row job' },
+              el('button', { class: 'main', title: `${j.name} · open on GitHub`, onclick: () => api.OpenURL(j.url) },
+                runDot(j), el('span', { class: 'name', text: j.name }),
+                el('span', { class: 'sub', text: jobTime(j) }))),
+            ...steps.map((s) => el('li', { class: 'row step' }, el('span', { class: 'main' }, runDot(s), el('span', { class: 'name', text: s.name }))))];
+          });
+        return [row, ...sub];
+      });
+  return gitGroup('actions', 'Actions', runs && runs.some(runActive) ? `${runs.filter(runActive).length} running` : '', [
+    el('button', {
+      type: 'button', class: 'act', text: git.allRuns ? 'all branches' : 'this branch', title: 'Show the runs of this branch, or of all of them',
+      onclick: () => { git.allRuns = !git.allRuns; store('rt.gitAllRuns', git.allRuns); git.runs = null; renderGit(); loadRuns(); },
+    }),
+    gitAct(ICON.open, 'Open Actions on GitHub', () => api.OpenURL(info.url + '/actions')),
+  ], el('ul', { class: 'rows' }, ...items));
+}
+function jobTime(j) {
+  const a = Date.parse(j.startedAt);
+  const b = Date.parse(j.completedAt) || Date.now();
+  if (!a || b < a) return j.status === 'queued' ? 'queued' : '';
+  const s = Math.round((b - a) / 1000);
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+}
+async function runAction(r, op) {
+  try {
+    await api.GhRunAction(git.pid, gitRoot(), r.databaseId, op);
+    toast(op === 'cancel' ? 'Cancelling the run' : 'Started again', true);
+  } catch (err) { toast(err); }
+  setTimeout(loadRuns, 1500);
+}
+
+// ── commit, push, pull ──
+
+const GIT_LABEL = { push: 'Push', pull: 'Pull', fetch: 'Fetch', sync: 'Sync', pushTags: 'Push tags', fetchTags: 'Fetch tags', commit: 'Commit' };
+const GIT_CMD = { push: 'git push', pull: 'git pull', fetch: 'git fetch --prune', sync: 'git pull && git push', pushTags: 'git push --tags', fetchTags: 'git fetch --tags' };
+
+async function gitCommit(opts) {
+  opts = opts || {};
+  const st = git.st;
+  if (!st || !st.repo || git.doing) return;
+  const msg = $('git-msg').value.trim();
+  let all = !!opts.all;
+  if (!opts.amend && !all && !st.files.some(isStaged)) {
+    if (!st.files.length) { toast('Nothing to commit.', true); return; }
+    if (!cfg.git.smartCommit) { toast('Nothing is staged. Stage files with +, or turn on "Commit all when nothing is staged" in Settings → Git.'); return; }
+    all = true;
+  }
+  if (!msg && !opts.amend) { toast('Write a commit message first.'); $('git-msg').focus(); return; }
+  if (!await saveDiff(true)) return;
+  git.doing = 'commit';
+  renderGitBar();
+  try {
+    const out = await api.GitCommit(git.pid, st.root, msg, all, !!opts.amend);
+    $('git-msg').value = '';
+    git.msgs.delete(st.root);
+    toast(out || 'Committed', true);
+  } catch (err) {
+    toast(err);
+    return;
+  } finally {
+    git.doing = '';
+    await refreshGit(true);
+  }
+  if (opts.push) gitSync('push');
+}
+
+function syncOp() {
+  const st = git.st;
+  if (!st.branch) return 'fetch';
+  if (!st.upstream) return 'push';
+  if (st.ahead && st.behind) return 'sync';
+  if (st.ahead) return 'push';
+  if (st.behind) return 'pull';
+  return 'fetch';
+}
+
+async function gitSync(op) {
+  const st = git.st;
+  if (!st || !st.repo || git.doing) return;
+  if (op === 'pushTags' || ((op === 'push' || op === 'sync') && cfg.git.confirmPush)) {
+    const where = st.upstream || 'the remote, as a new branch';
+    const text = op === 'pushTags'
+      ? 'Push every local tag to the remote. A new tag can start a workflow (a release build, for example).'
+      : op === 'sync' ? `Pull ${st.behind} and push ${st.ahead} commit${st.ahead === 1 ? '' : 's'} of ${st.branch} (${where}).`
+        : `Push ${st.upstream ? `${st.ahead} commit${st.ahead === 1 ? '' : 's'} of ` : ''}${st.branch} to ${where}.`;
+    if (!await dialog({ title: GIT_LABEL[op] + '?', text, ok: GIT_LABEL[op] })) return;
+  }
+  git.doing = op;
+  renderGitBar();
+  try {
+    await api.GitSync(git.pid, st.root, op);
+    toast({ push: 'Pushed', pull: 'Pulled', fetch: 'Fetched', sync: 'Synced', pushTags: 'Tags pushed', fetchTags: 'Tags fetched' }[op], true);
+  } catch (err) {
+    git.doing = '';
+    renderGitBar();
+    gitFailed(GIT_LABEL[op], err, GIT_CMD[op]);
+  } finally {
+    git.doing = '';
+    refreshGit(true);
+  }
+}
+
+// A command that went wrong: say what git said, and offer to run it in a terminal (a
+// password or a key it could not ask for here).
+async function gitFailed(what, err, cmd) {
+  const msg = String(err && err.message ? err.message : err);
+  const ok = await dialog({ title: `${what} failed`, text: msg, ok: 'Run in a terminal', pre: true });
+  if (!ok) return;
+  const windows = profile(git.pid) && profile(git.pid).kind === 'windows';
+  openTab({ profileId: git.pid, cwd: gitRoot(), run: windows ? cmd.replace(/ && /g, '; ') : cmd });
+}
+
+// ── tags and releases ──
+
+function nextVersion() {
+  const t = (git.tags || []).map((x) => x.name).find((n) => /^v?\d+\.\d+\.\d+$/.test(n));
+  if (!t) return 'v0.1.0';
+  const m = /^(v?)(\d+)\.(\d+)\.(\d+)$/.exec(t);
+  return `${m[1]}${m[2]}.${m[3]}.${Number(m[4]) + 1}`;
+}
+
+async function tagDialog(t) {
+  const root = gitRoot();
+  if (!git.tags) { try { git.tags = await api.GitTags(git.pid, root); } catch (_) { git.tags = []; } }
+  const v = await dialog({
+    title: t ? `Tag ${t.name}` : 'New tag',
+    text: t ? 'Rename it, change its message, or move it to another commit.' : 'A message makes it an annotated tag.',
+    ok: t ? 'Save' : 'Create',
+    fields: [
+      { key: 'name', label: 'Name', value: t ? t.name : nextVersion(), mono: true },
+      { key: 'message', label: 'Message', value: t ? t.message : '', placeholder: 'Optional' },
+      { key: 'ref', label: 'Commit', value: t ? t.commit : '', placeholder: 'HEAD', mono: true },
+      { key: 'push', label: t ? 'Update it on the remote too' : 'Push it', type: 'check', value: false,
+        help: 'A pushed tag can start a workflow, like a release build.' },
+    ],
+  });
+  if (!v) return;
+  const name = v.name.trim();
+  if (!name) return;
+  try {
+    if (!t) {
+      await api.GitTag(git.pid, root, { name, message: v.message, ref: v.ref.trim(), force: false, push: v.push });
+      toast(`Tag ${name} created` + (v.push ? ' and pushed' : ''), true);
+    } else if (name === t.name) {
+      await api.GitTag(git.pid, root, { name, message: v.message, ref: v.ref.trim() || t.commit, force: true, push: v.push });
+      toast(`Tag ${name} updated`, true);
+    } else {
+      await api.GitTag(git.pid, root, { name, message: v.message, ref: v.ref.trim() || t.commit, force: false, push: v.push });
+      await api.GitDeleteTag(git.pid, root, t.name, v.push);
+      toast(`Tag ${t.name} is now ${name}`, true);
+    }
+  } catch (err) {
+    toast(err);
+  }
+  refreshGit(true);
+}
+
+async function pushTag(name) {
+  const ok = await dialog({ title: `Push ${name}?`, text: `Push the tag ${name} to the remote. A new tag can start a workflow, like a release build.`, ok: 'Push' });
+  if (!ok) return;
+  try { await api.GitPushTag(git.pid, gitRoot(), name, false); toast(`Pushed ${name}`, true); } catch (err) { gitFailed(`Push ${name}`, err, `git push origin refs/tags/${name}`); }
+  refreshGit(true);
+}
+
+async function deleteTag(t) {
+  const v = await dialog({
+    title: `Delete ${t.name}?`, ok: 'Delete', danger: true,
+    fields: [{ key: 'remote', label: 'Delete it on the remote too', type: 'check', value: false }],
+  });
+  if (!v) return;
+  try { await api.GitDeleteTag(git.pid, gitRoot(), t.name, v.remote); toast(`Deleted ${t.name}`, true); } catch (err) { toast(err); }
+  refreshGit(true);
+}
+
+async function releaseDialog(info) {
+  if (!git.tags) { try { git.tags = await api.GitTags(git.pid, gitRoot()); } catch (_) { git.tags = []; } }
+  const tag = nextVersion();
+  const v = await dialog({
+    title: 'New release',
+    text: `Publishes a release of ${info.repo} on GitHub. If the tag does not exist yet, GitHub makes it on the target, and workflows that run on new tags start.`,
+    ok: 'Publish',
+    fields: [
+      { key: 'tag', label: 'Tag', value: tag, mono: true },
+      { key: 'title', label: 'Title', value: '', placeholder: 'Same as the tag' },
+      { key: 'target', label: 'Target', value: git.st.branch || '', placeholder: 'The default branch', mono: true, help: 'A branch or commit, used when the tag is new.' },
+      { key: 'notes', label: 'Notes', type: 'textarea', value: '', placeholder: 'What changed (Markdown)' },
+      { key: 'generate', label: 'Add notes made from the commits and pull requests', type: 'check', value: true },
+      { key: 'draft', label: 'Draft (not public yet)', type: 'check', value: false },
+      { key: 'prerelease', label: 'Pre-release', type: 'check', value: false },
+    ],
+  });
+  if (!v || !v.tag.trim()) return;
+  try {
+    const url = await api.GhCreateRelease(git.pid, gitRoot(), {
+      tag: v.tag.trim(), title: v.title.trim(), notes: v.notes, generate: v.generate, draft: v.draft, prerelease: v.prerelease, target: v.target.trim(),
+    });
+    toast(`Release ${v.tag.trim()} published` + (url ? `\n${url}` : ''), true);
+  } catch (err) {
+    toast(err);
+  }
+  await api.GitSync(git.pid, gitRoot(), 'fetchTags').catch(() => {});
+  refreshGit(true);
+}
+
+async function deleteRelease(r) {
+  const v = await dialog({
+    title: `Delete the release ${r.name || r.tagName}?`, ok: 'Delete', danger: true,
+    text: 'It is deleted on GitHub. Its assets go with it.',
+    fields: [{ key: 'tag', label: `Delete the tag ${r.tagName} too`, type: 'check', value: false }],
+  });
+  if (!v) return;
+  try { await api.GhDeleteRelease(git.pid, gitRoot(), r.tagName, v.tag); toast('Release deleted', true); } catch (err) { toast(err); }
+  refreshGit(true);
+}
+
+// ── branches and the menus ──
+
+async function branchMenu(anchor) {
+  const root = gitRoot();
+  let list = [];
+  try { list = await api.GitBranches(git.pid, root); } catch (err) { toast(err); return; }
+  const local = list.filter((b) => !b.remote);
+  const remote = list.filter((b) => b.remote && !local.some((l) => b.name.endsWith('/' + l.name)));
+  const sw = (name) => gitDo(() => api.GitSwitch(git.pid, root, name, false), `On ${name}`, true);
+  openMenu(anchor, [
+    { label: 'New branch…', run: async () => {
+      const v = await dialog({ title: 'New branch', text: `From ${git.st.branch || git.st.commit}; you go to it, with your changes.`, ok: 'Create', fields: [{ key: 'name', label: 'Name', value: '', mono: true }] });
+      if (v && v.name.trim()) gitDo(() => api.GitSwitch(git.pid, root, v.name.trim(), true), `On ${v.name.trim()}`, true);
+    } },
+    ...local.map((b) => ({ label: (b.current ? '✓ ' : '') + b.name, run: () => { if (!b.current) sw(b.name); } })),
+    ...remote.map((b) => ({ label: b.name, run: () => sw(b.name.slice(b.name.indexOf('/') + 1)) })),
+  ]);
+}
+
+function moreMenu(anchor) {
+  const st = git.st;
+  const info = ghKnown();
+  const repo = !!(st && st.repo);
+  const items = [{ label: 'Refresh', run: () => refreshGit(true) }];
+  if (repo) {
+    items.push(
+      { label: 'Pull', run: () => gitSync('pull') },
+      { label: 'Push', run: () => gitSync('push') },
+      { label: 'Fetch', run: () => gitSync('fetch') },
+      { label: 'Stage all changes', run: () => gitDo(() => api.GitStage(git.pid, st.root, [])) },
+      { label: 'Unstage all', run: () => gitDo(() => api.GitUnstage(git.pid, st.root, [])) },
+      { label: 'New tag…', run: () => tagDialog(null) },
+    );
+    if (info && info.ready) {
+      items.push({ label: 'New release…', run: () => releaseDialog(info) }, { label: 'Open on GitHub', run: () => api.OpenURL(info.url) });
+    }
+    items.push({ label: 'Terminal in the repo', run: () => openTab({ profileId: git.pid, cwd: st.root }) });
+  }
+  items.push({ label: git.wide ? 'Show in the side panel' : 'Show over the terminals', run: () => toggleGitWide() }, { label: 'Git settings', run: () => openSettings('git') });
+  openMenu(anchor, items);
+}
+
+function commitMenu(anchor) {
+  openMenu(anchor, [
+    { label: 'Commit', run: () => gitCommit({}) },
+    { label: 'Commit and push', run: () => gitCommit({ push: true }) },
+    { label: 'Commit all (stage every change)', run: () => gitCommit({ all: true }) },
+    { label: 'Amend the last commit', run: () => gitCommit({ amend: true }) },
+  ]);
+}
+
+function toggleGitWide() {
+  git.wide = !git.wide;
+  layoutGit();
+  if (git.open) renderDiffHead();
+  if (git.edit) git.edit.requestMeasure();
+}
+
+$('git-refresh').addEventListener('click', () => refreshGit(true));
+$('git-more').addEventListener('click', (ev) => { if (!$('menu').hidden) closeMenu(); else moreMenu(ev.currentTarget); });
+$('git-branch').addEventListener('click', (ev) => { if (!$('menu').hidden) closeMenu(); else branchMenu(ev.currentTarget); });
+$('git-commit-more').addEventListener('click', (ev) => { if (!$('menu').hidden) closeMenu(); else commitMenu(ev.currentTarget); });
+$('git-sync').addEventListener('click', () => { if (git.st && git.st.repo) gitSync(syncOp()); });
+$('git-commit').addEventListener('click', () => gitCommit({}));
+$('git-back').addEventListener('click', () => closeDiff());
+$('git-msg').addEventListener('input', (ev) => {
+  if (gitRoot()) git.msgs.set(gitRoot(), ev.target.value);
+  ev.target.style.height = '';
+  ev.target.style.height = `${Math.min(160, ev.target.scrollHeight + 2)}px`;
+});
+$('git-msg').addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); gitCommit({}); }
+});
+
+// The side panel's width while it shows Git: drag its left edge.
+$('panel-grip').addEventListener('pointerdown', (ev) => {
+  const grip = ev.currentTarget;
+  const panel = $('panel');
+  const from = ev.clientX;
+  const start = panel.offsetWidth;
+  grip.setPointerCapture(ev.pointerId);
+  grip.classList.add('drag');
+  const move = (e) => {
+    const w = Math.max(280, Math.min(window.innerWidth - 160, start + from - e.clientX));
+    panel.style.width = `${w}px`;
+  };
+  const up = () => {
+    grip.classList.remove('drag');
+    grip.removeEventListener('pointermove', move);
+    grip.removeEventListener('pointerup', up);
+    grip.removeEventListener('pointercancel', up);
+    const w = panel.offsetWidth;
+    if (w === cfg.git.panelWidth) return;
+    cfg.git.panelWidth = w;
+    api.SaveConfig(cfg).then((b) => { boot = b; cfg = b.config; }).catch(() => {});
+  };
+  grip.addEventListener('pointermove', move);
+  grip.addEventListener('pointerup', up);
+  grip.addEventListener('pointercancel', up);
+  ev.preventDefault();
+});
+
+// ── the diff ──
+
+// The files in the order of the list, to go to the next and previous one.
+function gitOrder() {
+  const st = git.st;
+  if (!st || !st.repo) return [];
+  return [
+    ...st.files.filter((f) => f.kind === 'conflict').map((f) => ({ f, staged: false })),
+    ...st.files.filter(isStaged).map((f) => ({ f, staged: true })),
+    ...st.files.filter((f) => f.kind !== 'conflict' && isChanged(f)).map((f) => ({ f, staged: false })),
+  ];
+}
+function stepFile(delta) {
+  const order = gitOrder();
+  if (!order.length) return;
+  const i = git.open ? order.findIndex((o) => o.f.path === git.open.file.path && o.staged === git.open.staged) : -1;
+  const next = order[(i + delta + order.length) % order.length];
+  openDiff(next.f, next.staged);
+}
+function stepChange(delta) {
+  if (!git.edit) return;
+  (delta > 0 ? CM.goToNextChunk : CM.goToPreviousChunk)(git.edit);
+}
+
+async function openDiff(f, staged) {
+  if (git.open && git.open.file.path === f.path && git.open.staged === staged && git.view) {
+    git.edit.focus();
+    return;
+  }
+  if (!await saveDiff(true)) return;
+  destroyEditor();
+  git.open = { file: f, staged };
+  git.diff = null;
+  layoutGit();
+  renderDiffHead();
+  $('git-editor').replaceChildren(el('div', { class: 'git-note', text: 'looking…' }));
+  renderGit();
+  let d;
+  try {
+    d = await api.GitDiff(git.pid, gitRoot(), f, staged);
+  } catch (err) {
+    if (git.open && git.open.file === f) $('git-editor').replaceChildren(el('div', { class: 'git-note', text: String(err.message || err) }));
+    return;
+  }
+  if (!git.open || git.open.file !== f) return;
+  git.diff = d;
+  buildEditor(true);
+  renderDiffHead();
+}
+
+// The file changed on disk, or was staged: show it again, unless you are editing it.
+async function reloadDiff() {
+  const o = git.open;
+  if (!o || git.dirty || !git.diff) return;
+  const f = git.st.files.find((x) => x.path === o.file.path && (o.staged ? isStaged(x) : (x.kind === 'conflict' || isChanged(x))));
+  if (!f) { await closeDiff(true); return; }      // nothing left to show for it here
+  let d;
+  try { d = await api.GitDiff(git.pid, gitRoot(), f, o.staged); } catch (_) { return; }
+  if (git.open !== o || git.dirty) return;
+  o.file = f;
+  if (d.original === git.diff.original && d.modified === git.diff.modified && d.editable === git.diff.editable) return;
+  git.diff = d;
+  buildEditor(false);
+}
+
+function destroyEditor() {
+  if (git.view) { try { git.view.destroy(); } catch (_) { /* gone already */ } }
+  git.view = null;
+  git.edit = null;
+  git.dirty = false;
+}
+
+function scroller() {
+  if (!git.view) return null;
+  return git.view.b ? git.view.dom : git.view.scrollDOM;
+}
+
+// first: a file just opened, so go to its first change.
+function buildEditor(first) {
+  const host = $('git-editor');
+  const s = scroller();
+  const top = !first && s ? s.scrollTop : 0;
+  destroyEditor();
+  host.replaceChildren();
+  const d = git.diff;
+  const f = git.open.file;
+  if (d.binary || d.tooBig) {
+    host.append(el('div', { class: 'git-note', text: d.binary ? 'A binary file: there is no text to compare.' : 'This file is too big to show here.' }));
+    return;
+  }
+  if (!window.CM) { host.append(el('div', { class: 'git-note', text: 'The editor did not load.' })); return; }
+  const C = window.CM;
+  const common = [
+    C.lineNumbers(), C.highlightSpecialChars(), C.drawSelection(), C.highlightActiveLineGutter(),
+    C.highlightSelectionMatches(), C.bracketMatching(), ...cmLook(), langFor(f.path),
+    cfg.git.wordWrap ? C.EditorView.lineWrapping : [],
+    C.keymap.of([
+      { key: 'F7', run: () => { stepChange(1); return true; } },
+      { key: 'Shift-F7', run: () => { stepChange(-1); return true; } },
+      ...C.searchKeymap,
+    ]),
+  ];
+  const edit = d.editable ? [
+    C.history(),
+    C.keymap.of([{ key: 'Mod-s', preventDefault: true, run: () => { saveDiff(); return true; } }, C.indentWithTab, ...C.defaultKeymap, ...C.historyKeymap]),
+    C.EditorView.updateListener.of((u) => { if (u.docChanged) markDirty(); }),
+  ] : [C.EditorState.readOnly.of(true), C.keymap.of(C.defaultKeymap)];
+  const style = git.style || cfg.git.diffStyle;
+  if (style === 'inline') {
+    git.view = new C.EditorView({
+      parent: host,
+      state: C.EditorState.create({
+        doc: d.modified,
+        extensions: [...common, ...edit, C.unifiedMergeView({ original: d.original, mergeControls: d.editable, highlightChanges: true, gutter: true, syntaxHighlightDeletions: true })],
+      }),
+    });
+    git.edit = git.view;
+  } else {
+    git.view = new C.MergeView({
+      parent: host,
+      a: { doc: d.original, extensions: [...common, C.EditorState.readOnly.of(true)] },
+      b: { doc: d.modified, extensions: [...common, ...edit] },
+      revertControls: d.editable ? 'a-to-b' : undefined,
+      highlightChanges: true,
+      gutter: true,
+    });
+    git.edit = git.view.b;
+  }
+  git.saved = d.modified;
+  git.dirty = false;
+  if (first) {
+    requestAnimationFrame(() => {
+      if (!git.edit) return;
+      C.goToNextChunk(git.edit);
+      git.edit.focus();
+    });
+  } else {
+    requestAnimationFrame(() => { const sc = scroller(); if (sc) sc.scrollTop = top; });
+  }
+}
+
+function markDirty() {
+  const was = git.dirty;
+  git.dirty = git.edit.state.doc.length !== git.saved.length || git.edit.state.doc.toString() !== git.saved;
+  if (was !== git.dirty) renderDiffHead();
+}
+
+// Writes what you edited (true when there was nothing to write, or it worked).
+async function saveDiff(quiet) {
+  if (!git.edit || !git.diff || !git.diff.editable || !git.dirty) return true;
+  const text = git.edit.state.doc.toString();
+  const file = git.open.file.path;
+  try {
+    await api.GitSave(git.pid, gitRoot(), file, text, git.diff.crlf);
+  } catch (err) {
+    toast(err);
+    return false;
+  }
+  git.saved = text;
+  git.diff.modified = text;
+  git.dirty = false;
+  renderDiffHead();
+  toast(quiet ? `Saved ${baseName(file)}` : 'Saved', true);
+  gitSoon();
+  return true;
+}
+
+async function closeDiff(nosave) {
+  if (!nosave && !await saveDiff(true)) return;
+  const was = git.open;
+  destroyEditor();
+  git.open = null;
+  git.diff = null;
+  layoutGit();
+  if (view === 'git' && git.st) renderGit();
+  if (was) {     // back to its row
+    const row = [...$('git-lists').querySelectorAll('[data-k]')].find((r) => r.dataset.k === (was.staged ? 's:' : 'w:') + was.file.path);
+    const target = row ? row.querySelector('.main') : $('git-lists').querySelector('.row .main');
+    if (target && view === 'git') target.focus();
+  }
+}
+
+function renderDiffHead() {
+  const o = git.open;
+  if (!o) return;
+  const f = o.file;
+  const name = baseName(f.path);
+  const dir = f.path.length > name.length ? f.path.slice(0, -name.length - 1) : '';
+  const what = o.staged ? 'staged' : f.kind === 'untracked' ? 'new file' : f.kind === 'conflict' ? 'conflict' : 'changes';
+  $('git-back').hidden = git.wide;
+  $('git-diff-title').replaceChildren(...[
+    el('span', { class: 'name', text: name, title: f.path }),
+    git.dirty ? el('span', { class: 'dirty', title: 'Not saved', text: '●' }) : null,
+    el('span', { class: 'badge', text: what }),
+    dir ? el('span', { class: 'sub', text: dir }) : null].filter(Boolean));
+  const style = git.style || cfg.git.diffStyle;
+  const d = git.diff;
+  const tools = [
+    gitTool(ICON.prev, 'Previous change (Shift+F7)', () => stepChange(-1)),
+    gitTool(ICON.next, 'Next change (F7)', () => stepChange(1)),
+    gitTool(ICON.prevFile, 'Previous file (Shift+F8)', () => stepFile(-1)),
+    gitTool(ICON.nextFile, 'Next file (F8)', () => stepFile(1)),
+    gitTool(style === 'inline' ? ICON.split : ICON.inline, style === 'inline' ? 'Side by side' : 'One column', () => {
+      git.style = style === 'inline' ? 'split' : 'inline';
+      if (git.dirty) { saveDiff(true).then(() => buildEditor(false)); } else if (git.diff) buildEditor(false);
+      renderDiffHead();
+    }),
+  ];
+  if (d && d.editable) tools.push(gitTool(ICON.save, `Save (${isMac ? '⌘S' : 'Ctrl+S'})`, () => saveDiff(), { disabled: !git.dirty }));
+  if (o.staged) tools.push(gitTool(ICON.minus, 'Unstage this file', () => gitDo(() => api.GitUnstage(git.pid, gitRoot(), [f.path]))));
+  else tools.push(gitTool(ICON.plus, 'Stage this file', async () => { if (await saveDiff(true)) gitDo(() => api.GitStage(git.pid, gitRoot(), [f.path])); }));
+  tools.push(
+    gitTool(git.wide ? ICON.narrow : ICON.wide, git.wide ? 'Back to the side panel' : 'Over the terminals', () => toggleGitWide()),
+    gitTool(ICON.x, 'Close (Esc)', () => closeDiff()));
+  $('git-diff-tools').replaceChildren(...tools);
+}
+
+// The editor in the colours of the terminal.
+function cmLook() {
+  const C = window.CM;
+  const t = termTheme();
+  const tg = C.tags;
+  const theme = C.EditorView.theme({
+    '&': { height: '100%', backgroundColor: 'var(--bg)', color: t.foreground, fontSize: `${Math.max(10, fontSize - 0.5)}px` },
+    '.cm-scroller': { fontFamily: cfg.fontFamily, lineHeight: '1.5' },
+    '.cm-content': { caretColor: t.cursor },
+    '.cm-cursor, .cm-dropCursor': { borderLeftColor: t.cursor, borderLeftWidth: '2px' },
+    '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': { backgroundColor: t.selectionBackground },
+    '.cm-gutters': { backgroundColor: 'var(--bg)', color: 'var(--faint)', border: 'none' },
+    '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--fg)' },
+    '.cm-panels': { backgroundColor: 'var(--surface)', color: 'var(--fg)', borderColor: 'var(--line)' },
+    '.cm-panels input, .cm-panels button': { fontFamily: 'var(--ui)' },
+    '.cm-searchMatch': { backgroundColor: 'rgba(230, 180, 80, .25)' },
+    '.cm-selectionMatch': { backgroundColor: 'rgba(127, 127, 127, .18)' },
+    '&.cm-focused': { outline: 'none' },
+  }, { dark: themeName() === 'dark' });
+  const hl = C.HighlightStyle.define([
+    { tag: [tg.keyword, tg.modifier, tg.controlKeyword, tg.operatorKeyword, tg.definitionKeyword, tg.moduleKeyword], color: t.magenta },
+    { tag: [tg.string, tg.special(tg.string), tg.regexp, tg.character], color: t.green },
+    { tag: [tg.comment, tg.lineComment, tg.blockComment, tg.docComment, tg.meta], color: t.brightBlack, fontStyle: 'italic' },
+    { tag: [tg.number, tg.bool, tg.null, tg.atom, tg.unit], color: t.yellow },
+    { tag: [tg.function(tg.variableName), tg.function(tg.propertyName), tg.labelName, tg.macroName], color: t.blue },
+    { tag: [tg.typeName, tg.className, tg.namespace, tg.standard(tg.typeName)], color: t.cyan },
+    { tag: [tg.propertyName, tg.attributeName], color: t.brightBlue },
+    { tag: [tg.tagName, tg.invalid], color: t.red },
+    { tag: [tg.heading], color: t.blue, fontWeight: 'bold' },
+    { tag: [tg.strong], fontWeight: 'bold' },
+    { tag: [tg.emphasis], fontStyle: 'italic' },
+    { tag: [tg.link, tg.url], color: t.cyan, textDecoration: 'underline' },
+  ]);
+  return [theme, C.syntaxHighlighting(hl)];
+}
+
+function langFor(file) {
+  const C = window.CM;
+  const name = baseName(file).toLowerCase();
+  const ext = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1) : '';
+  try {
+    if (/^(js|mjs|cjs|jsx)$/.test(ext)) return C.javascript({ jsx: true });
+    if (/^(ts|mts|cts)$/.test(ext)) return C.javascript({ typescript: true });
+    if (ext === 'tsx') return C.javascript({ typescript: true, jsx: true });
+    if (ext === 'json' || ext === 'jsonc') return C.json();
+    if (/^(css|scss|less)$/.test(ext)) return C.css();
+    if (/^(html|htm|vue|svelte|xml|svg)$/.test(ext)) return C.html();
+    if (/^(md|markdown|mdx)$/.test(ext)) return C.markdown();
+    if (ext === 'go') return C.go();
+    if (ext === 'py') return C.python();
+    if (ext === 'yml' || ext === 'yaml') return C.yaml();
+    if (/^(sh|bash|zsh)$/.test(ext) || /^\.?(zshrc|zshenv|zprofile|bashrc|bash_profile|profile)$/.test(name)) return C.StreamLanguage.define(C.shell);
+  } catch (_) { /* plain text */ }
+  return [];
+}
+
+// Esc in the editor closes the diff (after its search box, when that is open).
+document.addEventListener('keydown', (ev) => {
+  if (view !== 'git' || !$('dialog').hidden || !$('settings').hidden) return;
+  const inGit = $('v-git').contains(ev.target);
+  if (ev.key === 'F8' && (git.open || inGit)) { ev.preventDefault(); stepFile(ev.shiftKey ? -1 : 1); return; }
+  if (ev.key === 'F7' && git.open && !ev.target.closest('.cm-editor')) { ev.preventDefault(); stepChange(ev.shiftKey ? -1 : 1); }
+}, true);
+
+// ── a small dialog: a question, or a few fields ──
+// fields: { key, label, type: text | textarea | check, value, placeholder, help, mono }.
+// Resolves to the values ({} without fields), or null when cancelled.
+let dialogDone = null;
+function dialog(opts) {
+  if (dialogDone) dialogDone(null);
+  closeMenu();
+  const back = document.activeElement;
+  const body = $('dialog-body');
+  const values = {};
+  const grid = el('div', { class: 's-grid' });
+  for (const f of opts.fields || []) {
+    values[f.key] = f.value;
+    if (f.type === 'check') {
+      grid.append(el('span'), el('div', { class: 's-field' }, check(f.label, f.value, (v) => { values[f.key] = v; }),
+        f.help ? el('span', { class: 'help', text: f.help }) : null));
+      continue;
+    }
+    const control = f.type === 'textarea'
+      ? el('textarea', { rows: 5, placeholder: f.placeholder || '', spellcheck: 'true', oninput: (ev) => { values[f.key] = ev.target.value; } })
+      : input(f.value, (v) => { values[f.key] = v; }, { placeholder: f.placeholder || '', class: f.mono ? 'mono' : '' });
+    if (f.type === 'textarea') control.value = f.value || '';
+    grid.append(...field(f.label, control, f.help));
+  }
+  body.replaceChildren(...[
+    opts.text ? el('p', { class: 's-intro' + (opts.pre ? ' pre' : ''), text: opts.text }) : null,
+    (opts.fields || []).length ? grid : null].filter(Boolean));
+  $('dialog-title').textContent = opts.title;
+  $('dialog-ok').textContent = opts.ok || 'OK';
+  $('dialog-ok').classList.toggle('danger', !!opts.danger);
+  $('dialog').hidden = false;
+  const first = body.querySelector('input[type="text"], textarea');
+  if (first) { first.focus(); if (first.select) first.select(); } else $('dialog-ok').focus();
+  return new Promise((resolve) => {
+    dialogDone = (v) => {
+      dialogDone = null;
+      $('dialog').hidden = true;
+      resolve(v);
+      if (back && back.isConnected && back !== document.body) back.focus();
+      else if (cur()) cur().term.focus();
+    };
+    $('dialog').onsubmit = (ev) => { ev.preventDefault(); if (dialogDone) dialogDone(values); };
+  });
+}
+$('dialog').addEventListener('submit', (ev) => ev.preventDefault());
+$('dialog-cancel').addEventListener('click', () => { if (dialogDone) dialogDone(null); });
+$('dialog').addEventListener('mousedown', (ev) => { if (ev.target === $('dialog') && dialogDone) dialogDone(null); });
+$('dialog').addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); if (dialogDone) dialogDone(null); }
+  if (ev.key === 'Enter' && ev.target.tagName === 'TEXTAREA' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); if (dialogDone) $('dialog').requestSubmit(); }
+});
+
 // ───────────────────────── keyboard shortcuts window ─────────────────────────
 // Every key of the app, by group: [what it does, its action (for the palette), the keys
 // on Windows and Linux, the keys on macOS]. Keep it in step with shortcut().
@@ -1374,10 +2530,19 @@ const KEYMAP = [
     ['Ports', 'ports', ['Ctrl+Shift+1'], ['⌃1']],
     ['SSH', 'ssh', ['Ctrl+Shift+2'], ['⌃2']],
     ['Projects', 'projects', ['Ctrl+Shift+3'], ['⌃3']],
+    ['Git', 'git', ['Ctrl+Shift+4'], ['⌃4']],
     ['Show / hide the last panel', 'panel', ['Ctrl+Shift+B'], ['⌘B']],
     ['Go into the open panel', '', ['Ctrl+Alt+→'], ['⌘⌥→']],
     ['Move in the panel', '', ['↑ ↓', '← →'], ['↑ ↓', '← →']],
     ['Back to the terminal', '', ['Esc', 'Ctrl+Alt+←'], ['Esc', '⌘⌥←']],
+  ]],
+  ['Git panel', [
+    ['Commit (in the message box)', '', ['Ctrl+Enter'], ['⌘Enter']],
+    ['Save the file you edited', '', ['Ctrl+S'], ['⌘S']],
+    ['Next / previous change', '', ['F7', 'Shift+F7'], ['F7', '⇧F7']],
+    ['Next / previous file', '', ['F8', 'Shift+F8'], ['F8', '⇧F8']],
+    ['Find in the file', '', ['Ctrl+F'], ['⌘F']],
+    ['Close the diff', '', ['Esc'], ['Esc']],
   ]],
   ['Terminal', [
     ['Find', 'find', ['Ctrl+Shift+F'], ['⌘F']],
@@ -1463,6 +2628,14 @@ function paletteSource() {
     { kind: 'panel', label: 'Ports', hint: 'what is listening', keys: keyText('ports'), run: () => showView('ports') },
     { kind: 'panel', label: 'SSH', hint: 'your servers and ~/.ssh/config', keys: keyText('ssh'), run: () => showView('ssh') },
     { kind: 'panel', label: 'Projects', hint: 'your project folders', keys: keyText('projects'), run: () => showView('projects') },
+    { kind: 'panel', label: 'Git', hint: 'changes, commit, push, tags, Actions', search: 'source control diff', keys: keyText('git'), run: () => showView('git') },
+    { kind: 'git', label: 'Commit', hint: 'with the message of the Git panel', run: () => { showView('git'); setTimeout(() => $('git-msg').focus(), 50); } },
+    { kind: 'git', label: 'Push', run: () => gitFromPalette(() => gitSync('push')) },
+    { kind: 'git', label: 'Pull', run: () => gitFromPalette(() => gitSync('pull')) },
+    { kind: 'git', label: 'Fetch', run: () => gitFromPalette(() => gitSync('fetch')) },
+    { kind: 'git', label: 'New tag', run: () => gitFromPalette(() => tagDialog(null)) },
+    { kind: 'git', label: 'New release', hint: 'on GitHub', run: () => gitFromPalette(async () => { const i = await ghInfo(git.pid, gitRoot()); if (i.ready) releaseDialog(i); else toast(i.error || 'gh is not ready'); }) },
+    { kind: 'git', label: 'Switch branch', run: () => gitFromPalette(() => branchMenu($('git-branch'))) },
     { kind: 'view', label: 'Find in the terminal', keys: keyText('find'), run: () => openFind() },
     { kind: 'view', label: 'Bigger text', keys: keyText('zoomIn'), run: () => zoomText(1) },
     { kind: 'view', label: 'Smaller text', keys: keyText('zoomOut'), run: () => zoomText(-1) },
@@ -1489,6 +2662,14 @@ function paletteSource() {
     });
   }
   return items;
+}
+
+// A git command from the palette: opens the panel and waits for the repo first.
+async function gitFromPalette(go) {
+  if (view !== 'git') showView('git');
+  if (!gitRoot() || git.pid !== panelProfile()) await refreshGit();
+  if (!gitRoot()) { toast('This folder is not in a git repo.'); return; }
+  go();
 }
 
 function renderPalette() {
@@ -1578,6 +2759,8 @@ function useBoot(b) {
   cache.clear();
   renderBar();
   applyLook();
+  restartGitTimer();
+  layoutGit();
   refreshPanel();
 }
 async function reloadConfig() {
@@ -1591,7 +2774,7 @@ async function reloadConfig() {
 // shell of the pane you are in sees them (a WSL tab: /home/…, ~ for home).
 
 const SECTIONS = [
-  ['general', 'General'], ['projects', 'Projects'], ['servers', 'Servers'], ['launchers', 'Launchers'], ['ports', 'Ports'],
+  ['general', 'General'], ['projects', 'Projects'], ['servers', 'Servers'], ['launchers', 'Launchers'], ['ports', 'Ports'], ['git', 'Git'],
 ];
 let draft = null;
 let section = 'general';
@@ -1633,7 +2816,7 @@ function renderSettings(focusLast) {
     onclick: () => { section = id; renderSettings(); },
   })));
   const body = $('settings-body');
-  body.replaceChildren(...{ general: sGeneral, projects: sProjects, servers: sServers, launchers: sLaunchers, ports: sPorts }[section]());
+  body.replaceChildren(...{ general: sGeneral, projects: sProjects, servers: sServers, launchers: sLaunchers, ports: sPorts, git: sGit }[section]());
   if (focusLast) {
     const inputs = body.querySelectorAll('.s-list input[type="text"]');
     const target = section === 'servers' ? body.querySelector('.s-list .s-card:last-child input') : inputs[inputs.length - 1];
@@ -1650,7 +2833,7 @@ function sGeneral() {
     ...field('Line height', el('input', { type: 'number', min: 1, max: 2, step: 0.05, value: d.lineHeight, oninput: (ev) => { d.lineHeight = Number(ev.target.value) || 1.2; fontPreview(); } })),
     ...field('Default shell', select(d.defaultProfile && boot.profiles.some((p) => p.id === d.defaultProfile || p.name === d.defaultProfile) ? (boot.profiles.find((p) => p.id === d.defaultProfile || p.name === d.defaultProfile).id) : '',
       [['', `The first one (${boot.profiles[0] ? boot.profiles[0].name : 'none'})`], ...boot.profiles.map((p) => [p.id, p.name])], (v) => { d.defaultProfile = v; })),
-    ...field('Panel at start', select(d.panel || '', [['', 'None'], ['ports', 'Ports'], ['ssh', 'SSH'], ['projects', 'Projects']], (v) => { d.panel = v; })),
+    ...field('Panel at start', select(d.panel || '', [['', 'None'], ['ports', 'Ports'], ['ssh', 'SSH'], ['projects', 'Projects'], ['git', 'Git']], (v) => { d.panel = v; })),
     ...field('Scrollback', el('input', { type: 'number', min: 0, step: 1000, value: d.scrollback, oninput: (ev) => { d.scrollback = Math.max(0, Number(ev.target.value) || 0); } }), 'Lines kept above the screen.'),
     el('span'), el('div', { class: 's-field' }, check('Load my ~/.zshrc', d.loadUserRc, (v) => { d.loadUserRc = v; }),
       el('span', { class: 'help', text: 'Your own lines (PATH, aliases); new tabs only.' })),
@@ -1831,6 +3014,28 @@ function sPorts() {
   ];
 }
 
+function sGit() {
+  const g = draft.git;
+  const num = (value, min, max, step, set) => el('input', { type: 'number', min, max, step, value, oninput: (ev) => set(Number(ev.target.value)) });
+  return [
+    el('p', { class: 's-intro' }, 'The Git panel shows the repo of the pane you are in: what changed, the diff of each file (you can edit it), commit, push and pull, tags, and from GitHub the Actions runs and releases (with ',
+      el('code', { text: 'gh' }), ').'),
+    el('div', { class: 's-grid' },
+      ...field('Show the panel', select(g.view, [['side', 'In the side panel'], ['overlay', 'Over the terminals']], (v) => { g.view = v; }),
+        'The button in the diff switches between the two at any time.'),
+      ...field('Diff', select(g.diffStyle, [['split', 'Side by side'], ['inline', 'One column']], (v) => { g.diffStyle = v; })),
+      ...field('Side panel width', num(g.panelWidth, 280, 2000, 20, (v) => { g.panelWidth = v || 520; }), 'In pixels. You can also drag the left edge of the panel.'),
+      ...field('Look for changes', num(g.refresh, 0, 3600, 1, (v) => { g.refresh = Math.max(0, v || 0); }), 'Every this many seconds while the panel is open; 0: only when a command ends or you switch panes.'),
+      el('span'), el('div', { class: 's-field' }, check('Commit all when nothing is staged', g.smartCommit, (v) => { g.smartCommit = v; }),
+        el('span', { class: 'help', text: 'Like VS Code: Commit stages every change first.' })),
+      el('span'), check('Ask before push and sync', g.confirmPush, (v) => { g.confirmPush = v; }),
+      el('span'), check('Wrap long lines in the diff', g.wordWrap, (v) => { g.wordWrap = v; }),
+      el('span'), el('div', { class: 's-field' }, check('Show GitHub Actions and releases', g.github, (v) => { g.github = v; }),
+        el('span', { class: 'help', text: 'Needs the GitHub CLI (gh), logged in with gh auth login.' })),
+    ),
+  ];
+}
+
 function openSettings(to, addServer) {
   if (!$('palette').hidden) closePalette();
   closeMenu();
@@ -1839,6 +3044,7 @@ function openSettings(to, addServer) {
   draft.servers = draft.servers || [];
   draft.launchers = draft.launchers || [];
   draft.hiddenPorts = draft.hiddenPorts || [];
+  draft.git = Object.assign({}, cfg.git || {});
   section = to || section;
   if (addServer) draft.servers.push({ name: '', hostName: '', user: '', port: '', identity: '' });
   $('settings').hidden = false;

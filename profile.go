@@ -42,6 +42,7 @@ type environment struct {
 	once    sync.Once
 	home    string // the home folder inside the environment
 	prepErr error
+	viaSh   bool // tests: run git like in WSL, through sh
 }
 
 // detectProfiles lists what this machine can open. On Windows the WSL distros come

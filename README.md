@@ -31,6 +31,18 @@ project, server, port, launcher or action.
 - **SSH** lists your servers. Click one to connect in a new tab.
 - **Projects** lists the folders you work in, with git repos first. Click one to open a
   tab there, or start it straight away with a launcher.
+- **Git** shows what changed in the repo of the pane you're in, like VS Code's Source
+  Control: staged changes and changes, with a side-by-side (or one-column) diff of each
+  file. The current side of a diff can be edited: `Ctrl+S` saves it, and the arrow
+  between the two sides reverts a change. Stage, unstage and discard files, commit
+  (`Ctrl+Enter`), push, pull and fetch, switch or create branches, see the history, and
+  create, edit, move, push or delete tags. With the GitHub CLI (`gh`, logged in with
+  `gh auth login`) it also shows the GitHub Actions runs of the branch, with their jobs
+  and steps live, re-runs or cancels them, and creates or deletes releases. The diff
+  opens in the side panel or over the terminals (Settings → Git, or the button in
+  the diff). Drag the panel's left edge to make it wider. Push and pull use your usual
+  git login (SSH key or credential helper) on the machine the pane runs on; when git
+  needs a password, the panel offers to run the command in a terminal.
 
 **Picks up where you left off.** Close the app and reopen it to get the same tabs,
 panes and folders back. Programs from your launchers (Claude, opencode…) and ssh start
@@ -59,7 +71,8 @@ zoom, light and dark themes, and a dot on any tab that wants your attention.
 | Next / previous tab | `Ctrl+Shift+→` / `←` | `⌘⇧→` / `←` |
 | Close pane | `Ctrl+Shift+W` | `⌘W` |
 | Command palette | `Ctrl+Shift+P` | `⌘K` |
-| Ports / SSH / Projects panel | `Ctrl+Shift+1` / `2` / `3` | `⌃1` / `⌃2` / `⌃3` |
+| Ports / SSH / Projects / Git panel | `Ctrl+Shift+1` / `2` / `3` / `4` | `⌃1` / `⌃2` / `⌃3` / `⌃4` |
+| Git diff: next change / next file | `F7` / `F8` (with `Shift`: previous) | same |
 | Find | `Ctrl+Shift+F` | `⌘F` |
 | Settings | `Ctrl+,` | `⌘,` |
 | All the shortcuts | `Ctrl+Shift+/` | `⌘/` |
@@ -70,6 +83,9 @@ around, `Enter` opens, `Esc` or `Ctrl+Alt+←` goes back to the terminal.
 
 Any other key combination goes straight to the shell, so `Ctrl+C`, `Ctrl+R` and the
 rest behave as usual.
+
+On the command line, `Shift+←/→` (and `Shift+Home/End`, `Shift+Alt+←/→` by word) select
+text like in an editor: typing replaces the selection, `Backspace` deletes it.
 
 ## Your shell setup is left alone
 
