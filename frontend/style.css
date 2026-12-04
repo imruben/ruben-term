@@ -7,9 +7,9 @@
   --surface: #17191d;
   --hover: #1d2025;
   --line: #24272d;
-  --fg: #d4d7dd;
-  --muted: #7c838e;
-  --faint: #555b65;
+  --fg: #e2e5ea;
+  --muted: #a3a9b3;
+  --faint: #7d848f;
   --accent: #e6b450;
   --accent-ink: #14110a;
   --danger: #ef6b73;
@@ -26,8 +26,8 @@
   --hover: #e8e5df;
   --line: #dedad2;
   --fg: #2b2d31;
-  --muted: #6b7079;
-  --faint: #a0a4ab;
+  --muted: #545961;
+  --faint: #80848b;
   --accent: #b8730a;
   --accent-ink: #ffffff;
   --danger: #c4342d;
@@ -118,6 +118,14 @@ body.mac.fullscreen #bar { padding-left: 6px; }
 }
 .update-pill:hover { filter: brightness(1.08); }
 .update-pill:disabled { opacity: .7; cursor: default; }
+.copilot-pill {
+  flex: none; height: 24px; padding: 0 9px; margin-right: 4px; border-radius: 12px; white-space: nowrap;
+  color: var(--muted); border: 1px solid var(--line); font-size: 12px; font-variant-numeric: tabular-nums;
+}
+.copilot-pill:hover { color: var(--fg); background: var(--hover); }
+.copilot-pill.low { color: #d7a72b; border-color: #d7a72b; }
+.copilot-pill.out { color: #e5534b; border-color: #e5534b; }
+.copilot-pill.busy { opacity: .6; }
 
 #launchers { display: flex; gap: 2px; margin-right: 4px; flex: none; }
 #views { display: flex; gap: 1px; flex: none; padding-left: 6px; margin-right: 2px; border-left: 1px solid var(--line); }
@@ -409,6 +417,18 @@ kbd {
 .git-sync { flex: none; font-variant-numeric: tabular-nums; }
 .git-sync.busy svg { animation: spin .8s linear infinite; }
 .git-sync:disabled { opacity: .7; }
+.git-more {
+  display: flex; align-items: center; gap: 3px; height: 24px; padding: 0 6px 0 8px; border-radius: 6px;
+  border: 1px solid var(--line); color: var(--fg); font: 500 11.5px var(--ui); letter-spacing: 0; text-transform: none;
+}
+.git-more svg { width: 12px; height: 12px; color: var(--muted); }
+.git-more:hover { background: var(--hover); border-color: var(--faint); }
+#v-git h2 > span:first-child { color: var(--muted); }
+.view-btn .vb-n {
+  margin-left: 5px; padding: 0 5px; border-radius: 8px; background: var(--accent); color: var(--accent-ink);
+  font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.view-btn .vb-sync { margin-left: 4px; font-size: 10.5px; color: var(--accent); font-variant-numeric: tabular-nums; }
 .git-commit { padding: 0 10px 8px; display: flex; flex-direction: column; gap: 6px; }
 #git-msg, #dialog textarea {
   width: 100%; min-height: 48px; resize: vertical; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; outline: 0;
@@ -423,8 +443,8 @@ kbd {
 
 .git-group { display: flex; align-items: center; margin: 4px 6px 0 0; }
 .git-group .group-head { flex: 1; min-width: 0; width: auto; margin-top: 0; }
-.git-group .acts { display: none; gap: 1px; }
-.git-group:hover .acts, .git-group:focus-within .acts { display: flex; }
+.git-group .acts { display: flex; gap: 1px; opacity: .7; }
+.git-group:hover .acts, .git-group:focus-within .acts { opacity: 1; }
 .act.icon-act { width: 22px; padding: 0; display: grid; place-items: center; }
 .act.icon-act svg { width: 13px; height: 13px; }
 .act.icon-act.armed { background: var(--danger); color: #fff; }

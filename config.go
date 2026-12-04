@@ -42,6 +42,9 @@ type Config struct {
 	// RestoreTabs opens the tabs and panes of the last run, each in its folder.
 	RestoreTabs bool        `json:"restoreTabs"`
 	Git         GitSettings `json:"git"`
+	// Copilot shows in the top bar how much of GitHub Copilot's premium requests is
+	// left (needs gh, logged in).
+	Copilot bool `json:"copilot"`
 }
 
 // GitSettings are the Git panel's options.
@@ -94,6 +97,7 @@ func defaultConfig() Config {
 		Servers:      []Server{},
 		HiddenPorts:  []string{},
 		RestoreTabs:  true,
+		Copilot:      true,
 		Git: GitSettings{
 			View: "side", DiffStyle: "split", Refresh: 5, SmartCommit: true,
 			ConfirmPush: true, GitHub: true, WordWrap: false, PanelWidth: 520,

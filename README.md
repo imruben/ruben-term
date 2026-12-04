@@ -38,11 +38,19 @@ project, server, port, launcher or action.
   (`Ctrl+Enter`), push, pull and fetch, switch or create branches, see the history, and
   create, edit, move, push or delete tags. With the GitHub CLI (`gh`, logged in with
   `gh auth login`) it also shows the GitHub Actions runs of the branch, with their jobs
-  and steps live, re-runs or cancels them, and creates or deletes releases. The diff
+  and steps live, re-runs or cancels them, and creates or deletes releases. Files, commits, tags and releases have a button that opens them on GitHub. The diff
   opens in the side panel or over the terminals (Settings → Git, or the button in
-  the diff). Drag the panel's left edge to make it wider. Push and pull use your usual
+  the diff). Even with the panel closed, the Git button in the top bar shows how many
+  files have uncommitted changes and how many commits wait to be pushed (↑) or pulled
+  (↓). Open it with `Ctrl+Shift+G` (`⌘⇧G` on macOS). Drag the panel's left edge to make it wider. Push and pull use your usual
   git login (SSH key or credential helper) on the machine the pane runs on; when git
   needs a password, the panel offers to run the command in a terminal.
+
+**Copilot usage.** A small badge in the top bar shows how much of your GitHub Copilot
+premium requests is left this month (the same number as
+github.com/settings/copilot/features), e.g. `Copilot 84%`. Click it for the exact
+count, the reset date and a refresh. It updates every 10 minutes and needs the GitHub
+CLI (`gh`, logged in with `gh auth login`). Turn it off in Settings → General.
 
 **Picks up where you left off.** Close the app and reopen it to get the same tabs,
 panes and folders back. Programs from your launchers (Claude, opencode…) and ssh start
@@ -71,7 +79,7 @@ zoom, light and dark themes, and a dot on any tab that wants your attention.
 | Next / previous tab | `Ctrl+Shift+→` / `←` | `⌘⇧→` / `←` |
 | Close pane | `Ctrl+Shift+W` | `⌘W` |
 | Command palette | `Ctrl+Shift+P` | `⌘K` |
-| Ports / SSH / Projects / Git panel | `Ctrl+Shift+1` / `2` / `3` / `4` | `⌃1` / `⌃2` / `⌃3` / `⌃4` |
+| Ports / SSH / Projects / Git panel | `Ctrl+Shift+1` / `2` / `3` / `4` (Git also `Ctrl+Shift+G`) | `⌃1` / `⌃2` / `⌃3` / `⌃4` (Git also `⌘⇧G`) |
 | Git diff: next change / next file | `F7` / `F8` (with `Shift`: previous) | same |
 | Find | `Ctrl+Shift+F` | `⌘F` |
 | Settings | `Ctrl+,` | `⌘,` |

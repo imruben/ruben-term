@@ -866,7 +866,7 @@ function shortcut(ev) {
     if (!ev.metaKey || ev.ctrlKey) return null;
     if (ev.altKey) return !ev.shiftKey && ARROWS[k] ? ARROWS[k] : null;
     if (ev.shiftKey) {
-      return k === 'p' ? 'palette' : k === 'd' ? 'splitDown' : k === 'Enter' ? 'zoom'
+      return k === 'p' ? 'palette' : k === 'g' ? 'git' : k === 'd' ? 'splitDown' : k === 'Enter' ? 'zoom'
         : (k === '[' || k === '{' || k === 'ArrowLeft') ? 'prev' : (k === ']' || k === '}' || k === 'ArrowRight') ? 'next' : null;
     }
     if (/^Digit[1-9]$/.test(code)) return 'tab' + code.slice(5);
@@ -883,7 +883,7 @@ function shortcut(ev) {
     if (k === 'ArrowLeft') return 'prev';
     if (k === 'ArrowRight') return 'next';
     if (code === 'Slash') return 'keys';
-    return { t: 'new', w: 'close', d: 'splitRight', e: 'splitDown', p: 'palette', b: 'panel', f: 'find', c: 'copy', v: 'paste' }[k] || null;
+    return { t: 'new', w: 'close', d: 'splitRight', e: 'splitDown', g: 'git', p: 'palette', b: 'panel', f: 'find', c: 'copy', v: 'paste' }[k] || null;
   }
   if (k === '=' || k === '+') return 'zoomIn';
   if (k === '-') return 'zoomOut';
@@ -1071,7 +1071,7 @@ $('bar').addEventListener('dblclick', (ev) => {       // like a title bar
 $('tabs').addEventListener('wheel', (ev) => {
   if (ev.deltaY) { stepTab(ev.deltaY > 0 ? 1 : -1); ev.preventDefault(); }
 }, { passive: false });
-window.addEventListener('focus', () => { if (view === 'ports') refreshPorts(); if (view === 'git') gitSoon(); });
+window.addEventListener('focus', () => { if (view === 'ports') refreshPorts(); gitSoon(); });
 
 // ───────────────────────── side panels: ports · ssh · projects ─────────────────────────
 // One at a time, each with its own button and key. They look at the machine of the
@@ -1107,7 +1107,7 @@ function refreshPanel() {
   if (view === 'ports') { renderPorts(); refreshPorts(); }
   if (view === 'ssh') { renderSSH(); loadSSH(pid); }
   if (view === 'projects') { renderProjects(); loadProjects(pid); }
-  if (view === 'git') { renderGit(); refreshGit(true); }
+  if (view === 'git') { renderGit(); refreshGit(true); } else badgeSoon();
 }
 
 let portsBusy = false;
@@ -1417,16 +1417,50 @@ function ago(iso) {
   return new Date(t).toLocaleDateString();
 }
 
+// The Git button in the bar shows, without opening the panel, how many files have
+// uncommitted changes and how many commits wait to be pushed or pulled.
+let badgeSoonTimer = 0;
+let badgeBusy = false;
+function badgeSoon() {
+  clearTimeout(badgeSoonTimer);
+  badgeSoonTimer = setTimeout(checkBadge, 300);
+}
+async function checkBadge() {
+  if (view === 'git' || badgeBusy) return;
+  const p = cur();
+  if (!p || !p.cwd) { setGitBadge(null); return; }
+  badgeBusy = true;
+  try { setGitBadge(await api.GitStatus(panelProfile(), p.cwd)); } catch (_) { setGitBadge(null); }
+  badgeBusy = false;
+}
+function setGitBadge(st) {
+  const b = document.querySelector('.view-btn[data-view="git"]');
+  const repo = !!(st && st.repo);
+  const n = repo ? st.files.length : 0;
+  const ahead = repo ? st.ahead : 0;
+  const behind = repo ? st.behind : 0;
+  const parts = [];
+  if (n) parts.push(el('span', { class: 'vb-n', text: String(n) }));
+  if (behind) parts.push(el('span', { class: 'vb-sync', text: '↓' + behind }));
+  if (ahead) parts.push(el('span', { class: 'vb-sync', text: '↑' + ahead }));
+  b.replaceChildren(el('span', { text: 'Git' }), ...parts);
+  b.classList.toggle('dirty', n > 0);
+  const keys = keyText('git');
+  const what = !repo ? 'Git' : [n ? `${n} uncommitted ${n === 1 ? 'change' : 'changes'}` : 'No uncommitted changes',
+    ahead ? `${ahead} to push` : '', behind ? `${behind} to pull` : ''].filter(Boolean).join(' · ');
+  b.title = keys ? `${what} (${keys})` : what;
+}
+
 // Looks again a moment after something happened (a command ended, the folder changed).
 function gitSoon(full) {
-  if (view !== 'git') return;
+  if (view !== 'git') { badgeSoon(); return; }
   clearTimeout(gitSoonTimer);
   gitSoonTimer = setTimeout(() => refreshGit(full), 300);
 }
 function restartGitTimer() {
   clearInterval(gitTimer);
-  if (view === 'git' && cfg.git.refresh > 0) {
-    gitTimer = setInterval(() => { if (document.hasFocus()) refreshGit(); }, cfg.git.refresh * 1000);
+  if (cfg.git.refresh > 0) {
+    gitTimer = setInterval(() => { if (document.hasFocus()) { if (view === 'git') refreshGit(); else checkBadge(); } }, cfg.git.refresh * 1000);
   }
 }
 
@@ -1504,6 +1538,19 @@ const ghKnown = () => {
   const info = git.gh.get(git.pid + '\n' + gitRoot());
   return info && !info.then ? info : null;
 };
+// A page of this repo on GitHub, or '' when it is not on GitHub (or gh is not set up).
+function ghPage(path) {
+  const info = cfg.git.github && ghKnown();
+  return info && info.ready ? info.url + path : '';
+}
+const ghPath = (p) => p.split('/').map(encodeURIComponent).join('/');
+// The file as it is on GitHub: on the branch this one tracks, else the default branch.
+function ghFilePage(f) {
+  if (f.kind === 'untracked' || (f.x === 'A' && f.y === '.')) return '';
+  const up = git.st && git.st.upstream;
+  const ref = up && up.includes('/') ? up.slice(up.indexOf('/') + 1) : 'HEAD';
+  return ghPage(`/blob/${ghPath(ref)}/${ghPath(f.orig || f.path)}`);
+}
 async function loadRuns() {
   const root = gitRoot();
   const pid = git.pid;
@@ -1598,12 +1645,14 @@ function renderGit() {
   const box = $('git-lists');
   layoutGit();
   if (!repo) {
+    setGitBadge(st);
     const p = cur();
     const text = git.err ? git.err : !st ? 'looking…'
       : !(p && p.cwd) ? 'This pane does not say which folder it is in.' : `${shortPath(p.cwd)} is not in a git repo.`;
     box.replaceChildren(el('div', { class: 'empty', text }));
     return;
   }
+  setGitBadge(st);
   renderGitBar();
   keepFocus(box, () => box.replaceChildren(...gitLists()));
   if (git.open) renderDiffHead();
@@ -1670,6 +1719,8 @@ function gitFileRow(f, staged) {
   const sel = git.open && git.open.file.path === f.path && git.open.staged === staged;
   const root = gitRoot();
   const acts = [];
+  const page = ghFilePage(f);
+  if (page) acts.push(gitAct(ICON.open, 'Open on GitHub', () => api.OpenURL(page)));
   if (staged) {
     acts.push(gitAct(ICON.minus, 'Unstage', () => gitDo(() => api.GitUnstage(git.pid, root, [f.path]))));
   } else {
@@ -1754,7 +1805,8 @@ function historyGroup() {
         },
         el('span', { class: 'hash', text: c.hash }),
         el('span', { class: 'name', text: c.subject }),
-        c.refs ? el('span', { class: 'refs', text: c.refs.replace(/HEAD -> /, '').split(', ').filter((r) => r !== 'HEAD')[0] || '' }) : null)))));
+        c.refs ? el('span', { class: 'refs', text: c.refs.replace(/HEAD -> /, '').split(', ').filter((r) => r !== 'HEAD')[0] || '' }) : null),
+        ghPage('') ? el('div', { class: 'acts' }, gitAct(ICON.open, 'Open on GitHub', () => api.OpenURL(ghPage('/commit/' + c.hash)))) : null))));
   return gitGroup('history', 'History', '', [], rows);
 }
 
@@ -1768,10 +1820,12 @@ function tagsGroup() {
           onclick: () => { rt.ClipboardSetText(t.name); toast(`Copied ${t.name}`, true); },
         }, el('span', { class: 'name', text: t.name }), el('span', { class: 'sub', text: t.when })),
         el('div', { class: 'acts' },
+          ghPage('') ? gitAct(ICON.open, 'Open on GitHub', () => api.OpenURL(ghPage('/tree/' + encodeURIComponent(t.name)))) : null,
           gitAct(ICON.up, 'Push this tag', () => pushTag(t.name)),
           gitAct(ICON.edit, 'Edit, rename or move', () => tagDialog(t)),
           gitAct(ICON.trash, 'Delete', () => deleteTag(t), 'danger'))))));
   return gitGroup('tags', 'Tags', tags && tags.length ? tags.length : '', [
+    ...(ghPage('') ? [gitAct(ICON.open, 'Open the tags page on GitHub', () => api.OpenURL(ghPage('/tags')))] : []),
     gitAct(ICON.down, 'Fetch tags', () => gitSync('fetchTags')),
     gitAct(ICON.up, 'Push all tags', () => gitSync('pushTags')),
     gitAct(ICON.plus, 'New tag', () => tagDialog(null)),
@@ -1810,7 +1864,9 @@ function releasesGroup(info) {
             el('span', { class: 'name', text: r.name || r.tagName }),
             badge ? el('span', { class: 'badge' + (badge === 'latest' ? ' on' : ''), text: badge }) : null,
             el('span', { class: 'sub', text: ago(r.publishedAt || r.createdAt) })),
-          el('div', { class: 'acts' }, gitAct(ICON.trash, 'Delete this release', () => deleteRelease(r), 'danger')));
+          el('div', { class: 'acts' },
+            gitAct(ICON.open, 'Open on GitHub', () => api.OpenURL(page)),
+            gitAct(ICON.trash, 'Delete this release', () => deleteRelease(r), 'danger')));
       })));
   return gitGroup('releases', 'Releases', '', [
     gitAct(ICON.open, 'Open the releases page', () => api.OpenURL(info.url + '/releases')),
@@ -2532,7 +2588,7 @@ const KEYMAP = [
     ['Ports', 'ports', ['Ctrl+Shift+1'], ['⌃1']],
     ['SSH', 'ssh', ['Ctrl+Shift+2'], ['⌃2']],
     ['Projects', 'projects', ['Ctrl+Shift+3'], ['⌃3']],
-    ['Git', 'git', ['Ctrl+Shift+4'], ['⌃4']],
+    ['Git', 'git', ['Ctrl+Shift+G', 'Ctrl+Shift+4'], ['⌘⇧G', '⌃4']],
     ['Show / hide the last panel', 'panel', ['Ctrl+Shift+B'], ['⌘B']],
     ['Go into the open panel', '', ['Ctrl+Alt+→'], ['⌘⌥→']],
     ['Move in the panel', '', ['↑ ↓', '← →'], ['↑ ↓', '← →']],
@@ -2648,6 +2704,8 @@ function paletteSource() {
     { kind: 'app', label: 'Open the config file', hint: boot.configPath, run: () => run('configFile') },
     { kind: 'app', label: 'Reload the config', run: () => reloadConfig() },
     { kind: 'app', label: 'Check for updates', hint: 'you have ' + boot.version, search: 'version upgrade release', run: () => checkUpdate(true) },
+    { kind: 'app', label: 'Copilot usage', hint: copilot && !copilot.unlimited ? copilotDetails()[0] : 'premium requests left', search: 'github billing quota premium requests', run: () => { if (!cfg.copilot) openSettings('general'); else refreshCopilot(true).then(() => { if (copilot) toast(copilotDetails().join('\n'), true); }); } },
+    { kind: 'app', label: 'Open Copilot settings on GitHub', search: 'github billing usage', run: () => api.OpenURL(COPILOT_PAGE).catch(toast) },
   );
   const first = (cfg.launchers || [])[0];
   for (const p of k.projects || []) {
@@ -2762,6 +2820,7 @@ function useBoot(b) {
   renderBar();
   applyLook();
   restartGitTimer();
+  restartCopilotTimer();
   layoutGit();
   refreshPanel();
 }
@@ -2843,6 +2902,8 @@ function sGeneral() {
       el('span', { class: 'help', text: 'Each tab with its panes, in the same folders, showing what they showed. Launcher programs and ssh start again; other commands wait at the prompt for Enter.' })),
     el('span'), check('Copy on select', d.copyOnSelect, (v) => { d.copyOnSelect = v; }),
     el('span'), check('Blinking cursor', d.cursorBlink, (v) => { d.cursorBlink = v; }),
+    el('span'), el('div', { class: 's-field' }, check('Show Copilot usage in the top bar', d.copilot, (v) => { d.copilot = v; }),
+      el('span', { class: 'help', text: 'How much of your GitHub Copilot premium requests is left. Needs the GitHub CLI (gh), logged in with gh auth login.' })),
   )];
 }
 
@@ -3136,6 +3197,70 @@ function renderVersion() {
   if (!u.hidden && !installing) u.textContent = update.canInstall ? `Update to ${update.latest}` : `Download ${update.latest}`;
 }
 $('settings-version').addEventListener('click', () => checkUpdate(true));
+
+// ───────────────────────── Copilot usage ─────────────────────────
+
+// The pill in the bar: how much of GitHub Copilot's premium requests is left this
+// month (gh api /copilot_internal/user). Every 10 minutes, and on focus at most once a minute.
+const COPILOT_PAGE = 'https://github.com/settings/copilot/features';
+let copilot = null, copilotAt = 0, copilotBusy = false, copilotTimer = 0;
+const fmtNum = (n) => Math.round(n).toLocaleString();
+
+async function refreshCopilot(force) {
+  if (!cfg.copilot || copilotBusy || (!force && Date.now() - copilotAt < 60000)) return;
+  copilotBusy = true;
+  renderCopilot();
+  try {
+    copilot = await api.CopilotUsage(boot.defaultProfile);
+  } catch (err) {
+    if (force) toast(`Copilot usage: ${err}`);
+    copilot = null;
+  }
+  copilotAt = Date.now();
+  copilotBusy = false;
+  renderCopilot();
+}
+function restartCopilotTimer() {
+  clearInterval(copilotTimer);
+  if (!cfg.copilot) { copilot = null; renderCopilot(); return; }
+  copilotTimer = setInterval(() => refreshCopilot(true), 10 * 60000);
+  refreshCopilot(false);
+}
+function copilotDetails() {
+  const u = copilot;
+  if (u.unlimited) return ['Copilot: unlimited premium requests'];
+  const used = Math.max(0, u.entitlement - u.remaining);
+  const lines = [
+    `${fmtNum(used)} of ${fmtNum(u.entitlement)} premium requests used`,
+    `${fmtNum(u.remaining)} left (${u.percentRemaining.toFixed(1)}%)`,
+  ];
+  if (u.overageCount > 0) lines.push(`${fmtNum(u.overageCount)} over the limit`);
+  else if (u.remaining <= 0) lines.push(u.overagePermitted ? 'Over the limit: extra requests are allowed' : 'Limit reached');
+  if (u.resetDate) lines.push(`Resets on ${new Date(u.resetDate + 'T00:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}`);
+  return lines;
+}
+function renderCopilot() {
+  const b = $('copilot-btn');
+  b.hidden = !cfg.copilot || !copilot;
+  b.classList.toggle('busy', copilotBusy);
+  if (b.hidden) return;
+  const pct = copilot.percentRemaining;
+  b.textContent = copilot.unlimited ? 'Copilot ∞' : `Copilot ${Math.floor(pct)}%`;
+  b.classList.toggle('low', !copilot.unlimited && pct < 25 && pct >= 10);
+  b.classList.toggle('out', !copilot.unlimited && pct < 10);
+  b.title = ['GitHub Copilot premium requests', ...copilotDetails(), '', 'Click for more'].join('\n');
+  b.setAttribute('aria-label', `Copilot: ${b.textContent.slice(8)} of premium requests left`);
+}
+$('copilot-btn').dataset.menu = '';
+$('copilot-btn').addEventListener('click', () => {
+  if (!copilot) return;
+  openMenu($('copilot-btn'), [
+    ...copilotDetails().map((label) => ({ label, run: () => {} })),
+    { label: 'Refresh', run: () => refreshCopilot(true) },
+    { label: 'Open Copilot settings on GitHub', run: () => api.OpenURL(COPILOT_PAGE).catch(toast) },
+  ]);
+});
+window.addEventListener('focus', () => refreshCopilot(false));
 $('check-btn').addEventListener('click', () => checkUpdate(true));
 $('update-btn').addEventListener('click', () => installUpdate());
 
@@ -3182,6 +3307,7 @@ async function installUpdate() {
   if (VIEWS.includes(cfg.panel)) { showView(cfg.panel); if (cur()) cur().term.focus(); }
   autorun(boot.autorun);
   setTimeout(() => checkUpdate(false), 5000);
+  restartCopilotTimer();
   setInterval(() => checkUpdate(false), 6 * 3600 * 1000);
 })();
 
