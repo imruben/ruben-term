@@ -215,6 +215,7 @@ async function startPane(p, opts) {
   term.attachCustomKeyEventHandler((ev) => onTermKey(p, ev));
   term.onData((data) => {
     if (p.dead) { closePane(p); return; }
+    if (p.stuck) { restartShell(p); return; }
     if (p.id) api.Write(p.id, data);
   });
   term.onBinary((data) => { if (p.id) api.WriteBinary(p.id, btoa(data)); });
@@ -273,14 +274,34 @@ async function startPane(p, opts) {
   }
   p.running = opts.run || '';
   p.restored = !!opts.screen;
+  p.plan = { cwd: opts.cwd || '', run: opts.run || '', typed: opts.typed || '' };   // to start it again
   await startShell(p, opts);
+}
+
+// Restored panes of one shell start one after another, each once the one before has
+// printed something: a stopped WSL asked for many shells at once can leave some of
+// them hanging, with nothing on screen and deaf to the keyboard.
+const startGates = new Map();
+function startTurn(profileId) {
+  const before = startGates.get(profileId) || Promise.resolve();
+  let done;
+  const mine = new Promise((r) => { done = r; });
+  startGates.set(profileId, before.then(() => mine));
+  setTimeout(done, 5000);         // a slow one does not hold the others for long
+  return { wait: before, done };
 }
 
 // Starts the shell of a pane whose terminal is already open.
 async function startShell(p, opts) {
   const term = p.term;
-  p.born = Date.now();
+  const turn = opts.screen ? startTurn(p.profileId) : null;
   term.write('\x1b[2mstarting ' + profile(p.profileId).name + '…\x1b[0m');
+  if (turn) await turn.wait;
+  if (p.gone) { if (turn) turn.done(); return; }
+  p.born = Date.now();
+  p.heard = false;
+  p.stuck = false;
+  p.firstOutput = turn ? turn.done : null;
   try {
     const id = await api.NewSession(p.profileId, opts.cwd || '', opts.run || '', opts.typed || '', !!opts.screen, term.cols, term.rows);
     if (p.gone) { api.CloseSession(id); early.delete(id); exited.delete(id); return; }   // closed while it was starting
@@ -294,14 +315,35 @@ async function startShell(p, opts) {
     // stay attached to nothing, deaf to the keyboard.
     if (exited.has(id)) { const code = exited.get(id); exited.delete(id); sessionEnded(p, code); return; }
     api.Resize(id, term.cols, term.rows);
+    // A shell that says nothing at all for a long time is stuck (WSL that was still
+    // starting): offer to start it again.
+    setTimeout(() => {
+      if (p.id !== id || p.heard || p.gone) return;
+      p.stuck = true;
+      term.write('\r\n\x1b[2m[the shell is not answering · press a key to start it again]\x1b[0m');
+    }, 20000);
   } catch (err) {
     p.dead = true;
     term.write('\x1b[2K\r\x1b[31m' + String(err && err.message ? err.message : err).replace(/\n/g, '\r\n') +
       '\x1b[0m\r\n\x1b[2mpress a key to close\x1b[0m');
+  } finally {
+    if (turn && !p.id) turn.done();
   }
 }
 
+// Ends a stuck shell and starts the pane's again.
+function restartShell(p) {
+  const id = p.id;
+  p.stuck = false;
+  if (id) { bySession.delete(id); api.CloseSession(id); }
+  p.id = null;
+  p.term.write('\r\n');
+  startShell(p, Object.assign({}, p.plan, { screen: true }));
+}
+
 function feed(p, bytes) {
+  p.heard = true;
+  if (p.firstOutput) { const f = p.firstOutput; p.firstOutput = null; f(); }
   p.dirty = true;
   p.term.write(bytes, () => {
     p.unacked += bytes.length;
@@ -592,27 +634,26 @@ function buildLayout(tab, node, fallbackProfile, screens, savedAt) {
   return p.el;
 }
 
-// What a restored pane does with the program that was running in it (restorePrograms):
-// Claude and opencode continue their last conversation, ssh connects again, anything
-// else waits at the prompt for Enter. "all": everything runs again; "none": nothing does.
+// What a restored pane does with the program that was running in it: a program of the
+// launchers (Claude, opencode, your own) and ssh start again, Claude and opencode
+// continuing their last conversation; anything else waits at the prompt for Enter.
 const RESUMABLE = { claude: '--continue', opencode: '--continue' };
+const progName = (cmd) => (cmd.trim().split(/\s+/)[0] || '').replace(/^.*[\\/]/, '').replace(/\.exe$/i, '');
 function restartPlan(cmd, profileId) {
   cmd = (cmd || '').trim();
   if (!cmd) return {};
-  const mode = cfg.restorePrograms || 'safe';
   const typed = profile(profileId) && profile(profileId).kind === 'posix' ? { typed: cmd } : {};
-  if (mode === 'all') return { run: cmd };
-  if (mode === 'none') return typed;
   const words = cmd.split(/\s+/);
-  const prog = words[0].replace(/^.*[\\/]/, '');
+  const prog = progName(cmd);
   const args = words.slice(1);
   if (prog === 'ssh') return { run: cmd };
+  const launched = (cfg.launchers || []).some((l) => l && l.command && progName(l.command) === prog);
   if (RESUMABLE[prog] !== undefined) {
     if (args.some((a) => a === '-p' || a === '--print')) return typed;          // one answer, not a session
     if (args.some((a) => /^(-c|--continue|-r|--resume)$/.test(a))) return { run: cmd };
     return { run: `${words[0]} ${RESUMABLE[prog]}` };   // not its first prompt again
   }
-  return typed;
+  return launched ? { run: cmd } : typed;
 }
 
 function activate(tab) {
@@ -774,7 +815,7 @@ function sessionEnded(p, code) {
   // restore starts many at once): try once more before giving up on it.
   if (quick && p.restored && !p.retried) {
     p.retried = true;
-    startShell(p, { cwd: p.cwd, screen: true });   // screen: keep what is shown
+    startShell(p, Object.assign({}, p.plan, { screen: true }));   // screen: keep what is shown
     return;
   }
   // A shell that fails as it starts has something to say: keep it readable.
@@ -1570,12 +1611,7 @@ function sGeneral() {
     el('span'), el('div', { class: 's-field' }, check('Load my ~/.zshrc', d.loadUserRc, (v) => { d.loadUserRc = v; }),
       el('span', { class: 'help', text: 'Your own lines (PATH, aliases); new tabs only.' })),
     el('span'), el('div', { class: 's-field' }, check('Reopen the tabs of the last time', d.restoreTabs, (v) => { d.restoreTabs = v; }),
-      el('span', { class: 'help', text: 'Each tab with its panes, in the same folders, showing what they showed.' })),
-    ...field('Programs that were running', select(d.restorePrograms || 'safe', [
-      ['safe', 'Reopen Claude, opencode and ssh; type the rest'],
-      ['all', 'Run them all again'],
-      ['none', 'Type them at the prompt, run nothing'],
-    ], (v) => { d.restorePrograms = v; }), 'Claude and opencode continue their last conversation. A typed command runs with Enter.'),
+      el('span', { class: 'help', text: 'Each tab with its panes, in the same folders, showing what they showed. Launcher programs and ssh start again; other commands wait at the prompt for Enter.' })),
     el('span'), check('Copy on select', d.copyOnSelect, (v) => { d.copyOnSelect = v; }),
     el('span'), check('Blinking cursor', d.cursorBlink, (v) => { d.cursorBlink = v; }),
   )];

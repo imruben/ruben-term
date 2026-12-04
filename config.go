@@ -38,10 +38,6 @@ type Config struct {
 	Servers []Server `json:"servers"`
 	// RestoreTabs opens the tabs and panes of the last run, each in its folder.
 	RestoreTabs bool `json:"restoreTabs"`
-	// RestorePrograms is what happens to a program that was running in a restored pane:
-	// "safe" reopens Claude, opencode and ssh and types the rest at the prompt, "all"
-	// runs every one again, "none" types them all.
-	RestorePrograms string `json:"restorePrograms"`
 }
 
 // Server is an SSH host kept in config.json, so it does not need ~/.ssh/config.
@@ -68,11 +64,10 @@ func defaultConfig() Config {
 			{Name: "Claude", Command: "claude"},
 			{Name: "opencode", Command: "opencode"},
 		},
-		ProjectRoots:    []string{},
-		Panel:           "",
-		Servers:         []Server{},
-		RestoreTabs:     true,
-		RestorePrograms: "safe",
+		ProjectRoots: []string{},
+		Panel:        "",
+		Servers:      []Server{},
+		RestoreTabs:  true,
 	}
 }
 
@@ -129,11 +124,6 @@ func normalize(cfg Config) Config {
 	case "dark", "light", "system":
 	default:
 		cfg.Theme = def.Theme
-	}
-	switch cfg.RestorePrograms {
-	case "safe", "all", "none":
-	default:
-		cfg.RestorePrograms = def.RestorePrograms
 	}
 	switch cfg.Panel {
 	case "", "ports", "ssh", "projects":

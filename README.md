@@ -31,7 +31,8 @@ project, server, port, launcher or action.
   tab there, or start it straight away with a launcher.
 
 **Picks up where you left off.** Close the app and reopen it to get the same tabs,
-panes and folders back.
+panes and folders back. Programs from your launchers (Claude, opencode…) and ssh start
+again; any other command waits at the prompt until you press Enter.
 
 **Works with WSL.** On Windows you can open any WSL distro, PowerShell or cmd. `code .`
 and `open` work from inside WSL.
