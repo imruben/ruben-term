@@ -965,6 +965,12 @@ window.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape') {
     if (!$('palette').hidden) { closePalette(); return; }
     if (!$('menu').hidden) { closeMenu(); return; }
+    if (ev.target.classList && ev.target.classList.contains('git-filter') && ev.target.value) {
+      ev.preventDefault();
+      ev.target.value = git.filter = '';
+      $('git-files').replaceChildren(...fileTree());
+      return;
+    }
     if (view === 'git' && $('panel').contains(ev.target)) {
       if (ev.target.closest('.cm-editor') && ev.target.closest('.cm-editor').querySelector('.cm-panels')) return;   // its search box
       ev.preventDefault();
@@ -1327,7 +1333,7 @@ $('projects-filter').addEventListener('keydown', (ev) => {
 // The panel by keyboard: Ctrl+Alt+→ (⌘⌥→) from the rightmost pane comes in, ↑ ↓ go
 // from row to row, ← → between the buttons of a row, Enter presses one, Esc or
 // Ctrl+Alt+← (⌘⌥←) go back.
-const STOPS = '#projects-filter, .row button.main, .group-head, .empty .link';
+const STOPS = '#projects-filter, .git-filter, .row button.main, .group-head, .empty .link';
 function focusPanel() {
   if (!view) return false;
   const first = $('v-' + view).querySelector(STOPS);
@@ -1351,7 +1357,7 @@ $('panel').addEventListener('keydown', (ev) => {
   }
   if (typing || (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight')) return;
   ev.preventDefault();
-  if (t.classList.contains('group-head')) {          // → unfolds, ← folds
+  if (t.classList.contains('group-head') || (t.closest('.row.tree') && t.hasAttribute('aria-expanded'))) {   // → unfolds, ← folds
     if ((t.getAttribute('aria-expanded') === 'true') !== (ev.key === 'ArrowRight')) t.click();
     return;
   }
@@ -1392,6 +1398,9 @@ const git = {
   dirty: false,
   wide: false,         // the panel covers the terminals
   style: '',           // split | inline, for now (the setting is the default)
+  files: null,         // every file of the repo (the Files section), when it is open
+  dirs: new Set(),     // the folders unfolded in it
+  filter: '',          // what the Files section is filtered by
   noFit: false,        // the panel was dragged while showing a diff: do not grow it
   focus: null,         // only the changes (true) or the whole file, for now
   noFit: false,        // the panel was dragged while showing a diff: do not grow it
@@ -1494,7 +1503,9 @@ async function refreshGit(full) {
     git.busy = false;
   }
   if (moved) {
-    git.log = git.tags = git.releases = git.runs = null;
+    git.log = git.tags = git.releases = git.runs = git.files = null;
+    git.dirs.clear();
+    git.filter = '';
     git.jobs.clear();
     $('git-msg').value = git.msgs.get(gitRoot()) || '';
   }
@@ -1519,6 +1530,7 @@ async function loadGitExtras() {
   const fold = gitFolded();
   const same = () => root === gitRoot() && pid === git.pid;
   const jobs = [];
+  if (fold.files === false) jobs.push(api.GitFiles(pid, root).then((f) => { if (same()) git.files = f; }));
   if (!fold.history) jobs.push(api.GitLog(pid, root).then((l) => { if (same()) git.log = l; }));
   if (!fold.tags) jobs.push(api.GitTags(pid, root).then((t) => { if (same()) git.tags = t; }));
   if (cfg.git.github) jobs.push(ghInfo(pid, root).then((info) => {
@@ -1551,11 +1563,13 @@ function ghPage(path) {
 }
 const ghPath = (p) => p.split('/').map(encodeURIComponent).join('/');
 // The file as it is on GitHub: on the branch this one tracks, else the default branch.
+function ghRef() {
+  const up = git.st && git.st.upstream;
+  return ghPath(up && up.includes('/') ? up.slice(up.indexOf('/') + 1) : 'HEAD');
+}
 function ghFilePage(f) {
   if (f.kind === 'untracked' || (f.x === 'A' && f.y === '.')) return '';
-  const up = git.st && git.st.upstream;
-  const ref = up && up.includes('/') ? up.slice(up.indexOf('/') + 1) : 'HEAD';
-  return ghPage(`/blob/${ghPath(ref)}/${ghPath(f.orig || f.path)}`);
+  return ghPage(`/blob/${ghRef()}/${ghPath(f.orig || f.path)}`);
 }
 async function loadRuns() {
   const root = gitRoot();
@@ -1605,7 +1619,7 @@ function diffWidth() {
   const ctx = diffWidth.ctx || (diffWidth.ctx = document.createElement('canvas').getContext('2d'));
   ctx.font = `${Math.max(10, fontSize - 0.5)}px ${cfg.fontFamily}`;
   const ch = ctx.measureText('0').width;
-  const sides = (git.style || cfg.git.diffStyle) === 'inline' ? 1 : 2;
+  const sides = git.open.plain || (git.style || cfg.git.diffStyle) === 'inline' ? 1 : 2;
   const want = sides * (Math.min(cols, 200) * ch + 70) + 20;
   return Math.round(Math.min(want, window.innerWidth * 0.75));
 }
@@ -1673,6 +1687,7 @@ const ICON = {
   narrow: 'M6 3v3H3M10 3v3h3M6 13v-3H3M10 13v-3h3',
   save: 'M3 3h8l2 2v8H3zM5.5 3v3h4.5V3M5.5 13v-4h5v4',
   x: 'M4 4l8 8M12 4l-8 8',
+  copy: 'M5.5 5.5h7v7h-7zM3.5 10.5v-7h7',
   fold: 'M5 2.5l3 3 3-3M5 13.5l3-3 3 3M2.5 8h11',
   unfold: 'M5 5.5l3-3 3 3M5 10.5l3 3 3-3M2.5 8h11',
 };
@@ -1739,7 +1754,7 @@ function gitGroup(key, title, count, acts, rows, opts) {
         f[key] = open;
         store('rt.gitFold', f);
         renderGit();
-        if (!f[key] && ['history', 'tags', 'releases', 'actions'].includes(key)) loadGitExtras();
+        if (!f[key] && ['files', 'history', 'tags', 'releases', 'actions'].includes(key)) loadGitExtras();
       },
     }, icon('M4 6.5l4 4 4-4'), el('span', { text: title }), count !== '' ? el('span', { class: 'count', text: String(count) }) : null),
     acts && acts.length ? el('div', { class: 'acts' }, ...acts) : null);
@@ -1831,9 +1846,101 @@ function gitLists() {
       gitAct(ICON.plus, 'Stage all', () => gitDo(() => api.GitStage(git.pid, root, changes.map((f) => f.path)))),
     ], fileRows(changes, false)));
   }
-  out.push(...historyGroup(), ...tagsGroup());
+  out.push(...filesGroup(), ...historyGroup(), ...tagsGroup());
   if (cfg.git.github) out.push(...githubGroups());
   return out;
+}
+
+// Files: every file of the repo, as folders you unfold, or filtered by name. A file with
+// changes opens its diff; the others open as they are, and you can edit them.
+function filesGroup() {
+  const open = gitFolded().files === false;
+  const files = git.files;
+  if (!open) return gitGroup('files', 'Files', '', [], null, { open: false });
+  const input = git.filterInput || (git.filterInput = el('input', {
+    type: 'search', class: 'git-filter', placeholder: 'Find a file', spellcheck: 'false', 'aria-label': 'Find a file',
+    oninput: (ev) => { git.filter = ev.target.value; $('git-files').replaceChildren(...fileTree()); },
+  }));
+  input.value = git.filter;
+  const box = el('div', { class: 'git-files-box' }, input, el('ul', { class: 'rows', id: 'git-files' }, ...fileTree()));
+  return gitGroup('files', 'Files', files ? files.length : '', [
+    ...(ghPage('') ? [gitAct(ICON.open, 'Open the repo on GitHub', () => api.OpenURL(ghPage(`/tree/${ghRef()}`)))] : []),
+    gitAct(ICON.fold, 'Fold every folder', () => { git.dirs.clear(); renderGit(); }),
+  ], box, { open: true });
+}
+
+function fileTree() {
+  const files = git.files;
+  if (!files) return [el('li', { class: 'empty', text: 'looking…' })];
+  if (!files.length) return [el('li', { class: 'empty', text: 'No files.' })];
+  const marks = new Map();
+  for (const f of git.st.files) marks.set(f.path, f.kind === 'conflict' ? '!' : f.kind === 'untracked' ? 'U' : f.y !== '.' ? f.y : f.x);
+  const q = git.filter.trim().toLowerCase();
+  if (q) {
+    const hits = files.filter((p) => p.toLowerCase().includes(q));
+    if (!hits.length) return [el('li', { class: 'empty', text: 'No file matches.' })];
+    const rows = hits.slice(0, MAX_ROWS).map((p) => treeFile(p, 0, marks, true));
+    if (hits.length > MAX_ROWS) rows.push(el('li', { class: 'empty', text: `and ${hits.length - MAX_ROWS} more` }));
+    return rows;
+  }
+  // A folder is changed when a file in it is.
+  const changedDirs = new Set();
+  for (const p of marks.keys()) for (let i = p.indexOf('/'); i >= 0; i = p.indexOf('/', i + 1)) changedDirs.add(p.slice(0, i));
+  const rows = [];
+  const walk = (prefix, depth) => {
+    const dirs = new Set();
+    const here = [];
+    for (const p of files) {
+      if (!p.startsWith(prefix)) continue;
+      const rest = p.slice(prefix.length);
+      const i = rest.indexOf('/');
+      if (i < 0) here.push(p); else dirs.add(rest.slice(0, i));
+    }
+    for (const d of [...dirs].sort()) {
+      const path = prefix + d;
+      const isOpen = git.dirs.has(path);
+      rows.push(treeDir(path, d, depth, isOpen, changedDirs.has(path)));
+      if (isOpen && rows.length < 3000) walk(path + '/', depth + 1);
+    }
+    for (const p of here) if (rows.length < 3000) rows.push(treeFile(p, depth, marks, false));
+  };
+  walk('', 0);
+  return rows;
+}
+
+function treeDir(path, name, depth, open, changed) {
+  const gh = ghPage('') ? ghPage(`/tree/${ghRef()}/${ghPath(path)}`) : '';
+  return el('li', { class: 'row tree', 'data-k': 'd:' + path, style: `padding-left: ${8 + depth * 14}px` },
+    el('button', {
+      class: 'main', title: path, 'aria-expanded': String(open),
+      onclick: () => { if (open) git.dirs.delete(path); else git.dirs.add(path); renderGit(); },
+    }, icon(open ? 'M4 6.5l4 4 4-4' : 'M6.5 4l4 4-4 4'), el('span', { class: 'name dir' + (changed ? ' changed' : ''), text: name })),
+    el('div', { class: 'acts' },
+      gh ? gitAct(ICON.open, 'Open on GitHub', () => api.OpenURL(gh)) : null,
+      gitAct(ICON.copy, 'Copy the path', () => { rt.ClipboardSetText(path); toast(`Copied ${path}`, true); })));
+}
+
+function treeFile(path, depth, marks, flat) {
+  const name = baseName(path);
+  const dir = path.length > name.length ? path.slice(0, -name.length - 1) : '';
+  const mark = marks.get(path);
+  const gh = mark !== 'U' && mark !== 'A' && ghPage('') ? ghPage(`/blob/${ghRef()}/${ghPath(path)}`) : '';
+  const sel = git.open && git.open.file.path === path;
+  return el('li', { class: 'row tree' + (sel ? ' sel' : ''), 'data-k': 'f:' + path, style: `padding-left: ${8 + depth * 14 + (flat ? 0 : 16)}px` },
+    el('button', { class: 'main', title: path + (mark ? '\nHas changes: click to see them' : ''), onclick: () => openRepoFile(path) },
+      el('span', { class: 'name' + (mark ? ' changed' : ''), text: name }),
+      flat && dir ? el('span', { class: 'sub', text: dir }) : null),
+    el('div', { class: 'acts' },
+      gh ? gitAct(ICON.open, 'Open on GitHub', () => api.OpenURL(gh)) : null,
+      gitAct(ICON.copy, 'Copy the path', () => { rt.ClipboardSetText(path); toast(`Copied ${path}`, true); })),
+    mark ? el('span', { class: 'st st-' + (mark === '!' ? 'C' : mark), text: mark, title: GIT_STATE[mark] || '' }) : null);
+}
+
+// A file from the Files section: its diff when it has changes, else the file itself.
+function openRepoFile(path) {
+  const f = git.st.files.find((x) => x.path === path);
+  if (f) { openDiff(f, f.kind !== 'conflict' && !isChanged(f) && isStaged(f)); return; }
+  openDiff({ path, kind: 'untracked', x: '?', y: '?' }, false, true);
 }
 
 function historyGroup() {
@@ -2296,18 +2403,19 @@ function stepFile(delta) {
   openDiff(next.f, next.staged);
 }
 function stepChange(delta) {
-  if (!git.edit) return;
+  if (!git.edit || git.open.plain) return;
   (delta > 0 ? CM.goToNextChunk : CM.goToPreviousChunk)(git.edit);
 }
 
-async function openDiff(f, staged) {
-  if (git.open && git.open.file.path === f.path && git.open.staged === staged && git.view) {
+// plain: the file as it is, not a diff (from the Files section).
+async function openDiff(f, staged, plain) {
+  if (git.open && git.open.file.path === f.path && git.open.staged === staged && !!git.open.plain === !!plain && git.view) {
     git.edit.focus();
     return;
   }
   if (!await saveDiff(true)) return;
   destroyEditor();
-  git.open = { file: f, staged };
+  git.open = { file: f, staged, plain: !!plain };
   git.diff = null;
   layoutGit();
   renderDiffHead();
@@ -2330,6 +2438,14 @@ async function openDiff(f, staged) {
 async function reloadDiff() {
   const o = git.open;
   if (!o || git.dirty || !git.diff) return;
+  if (o.plain) {
+    let d;
+    try { d = await api.GitDiff(git.pid, gitRoot(), o.file, false); } catch (_) { return; }
+    if (git.open !== o || git.dirty || d.modified === git.diff.modified) return;
+    git.diff = d;
+    buildEditor(false);
+    return;
+  }
   const f = git.st.files.find((x) => x.path === o.file.path && (o.staged ? isStaged(x) : (x.kind === 'conflict' || isChanged(x))));
   if (!f) { await closeDiff(true); return; }      // nothing left to show for it here
   let d;
@@ -2386,6 +2502,15 @@ function buildEditor(first) {
     C.EditorView.updateListener.of((u) => { if (u.docChanged) markDirty(); }),
   ] : [C.EditorState.readOnly.of(true), C.keymap.of(C.defaultKeymap)];
   const style = git.style || cfg.git.diffStyle;
+  if (git.open.plain) {
+    git.view = new C.EditorView({ parent: host, state: C.EditorState.create({ doc: d.modified, extensions: [...common, ...edit] }) });
+    git.edit = git.view;
+    git.saved = d.modified;
+    git.dirty = false;
+    if (first) requestAnimationFrame(() => { if (git.edit) git.edit.focus(); });
+    else requestAnimationFrame(() => { const sc = scroller(); if (sc) sc.scrollTop = top; });
+    return;
+  }
   const fold = (git.focus ?? cfg.git.focusChanges) ? { collapseUnchanged: { margin: 3, minSize: 4 } } : {};
   if (style === 'inline') {
     git.view = new C.EditorView({
@@ -2456,7 +2581,7 @@ async function closeDiff(nosave) {
   layoutGit();
   if (view === 'git' && git.st) renderGit();
   if (was) {     // back to its row
-    const row = [...$('git-lists').querySelectorAll('[data-k]')].find((r) => r.dataset.k === (was.staged ? 's:' : 'w:') + was.file.path);
+    const row = [...$('git-lists').querySelectorAll('[data-k]')].find((r) => r.dataset.k === (was.plain ? 'f:' : was.staged ? 's:' : 'w:') + was.file.path);
     const target = row ? row.querySelector('.main') : $('git-lists').querySelector('.row .main');
     if (target && view === 'git') target.focus();
   }
@@ -2468,7 +2593,7 @@ function renderDiffHead() {
   const f = o.file;
   const name = baseName(f.path);
   const dir = f.path.length > name.length ? f.path.slice(0, -name.length - 1) : '';
-  const what = o.staged ? 'staged' : f.kind === 'untracked' ? 'new file' : f.kind === 'conflict' ? 'conflict' : 'changes';
+  const what = o.plain ? 'file' : o.staged ? 'staged' : f.kind === 'untracked' ? 'new file' : f.kind === 'conflict' ? 'conflict' : 'changes';
   $('git-back').hidden = git.wide;
   $('git-diff-title').replaceChildren(...[
     el('span', { class: 'name', text: name, title: f.path }),
@@ -2477,6 +2602,15 @@ function renderDiffHead() {
     dir ? el('span', { class: 'sub', text: dir }) : null].filter(Boolean));
   const style = git.style || cfg.git.diffStyle;
   const d = git.diff;
+  if (o.plain) {
+    const gh = ghPage('') ? ghPage(`/blob/${ghRef()}/${ghPath(f.path)}`) : '';
+    $('git-diff-tools').replaceChildren(...[
+      gh ? gitTool(ICON.open, 'Open on GitHub', () => api.OpenURL(gh)) : null,
+      d && d.editable ? gitTool(ICON.save, `Save (${isMac ? '⌘S' : 'Ctrl+S'})`, () => saveDiff(), { disabled: !git.dirty }) : null,
+      gitTool(git.wide ? ICON.narrow : ICON.wide, git.wide ? 'Back to the side panel' : 'Over the terminals', () => toggleGitWide()),
+      gitTool(ICON.x, 'Close (Esc)', () => closeDiff())].filter(Boolean));
+    return;
+  }
   const tools = [
     gitTool(ICON.prev, 'Previous change (Shift+F7)', () => stepChange(-1)),
     gitTool(ICON.next, 'Next change (F7)', () => stepChange(1)),

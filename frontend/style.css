@@ -223,13 +223,13 @@ main { position: relative; flex: 1; min-height: 0; display: flex; }
   font: 600 10.5px var(--ui); letter-spacing: .09em; text-transform: uppercase; color: var(--faint);
 }
 .view .count { font-weight: 400; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; }
-#projects-filter {
+#projects-filter, .git-filter {
   display: block; width: calc(100% - 20px); height: 28px; margin: 0 10px 8px; padding: 0 9px;
   border: 1px solid var(--line); border-radius: 6px; outline: 0;
   background: var(--bg); color: var(--fg); font: 12.5px var(--ui);
   user-select: text; -webkit-user-select: text;
 }
-#projects-filter:focus { border-color: var(--faint); }
+#projects-filter:focus, .git-filter:focus { border-color: var(--faint); }
 #projects-filter::placeholder { color: var(--faint); }
 .group-head {
   display: flex; align-items: center; gap: 6px; width: calc(100% - 12px); height: 26px; margin: 4px 6px 0; padding: 0 6px;
@@ -576,3 +576,9 @@ kbd {
 #grips [data-edge="nw"]::after, #grips [data-edge="ne"]::after { content: ""; position: absolute; top: 0; width: var(--grip); height: var(--corner); }
 #grips [data-edge="nw"]::after { left: 0; }
 #grips [data-edge="ne"]::after { right: 0; }
+
+/* Files: the repo as a tree */
+.git-filter { margin: 4px 10px 6px; }
+.row.tree .main svg { width: 12px; height: 12px; flex: none; color: var(--muted); margin-right: -4px; }
+.row.tree .name.dir { font-weight: 500; }
+.row.tree .name.changed { color: var(--accent); }

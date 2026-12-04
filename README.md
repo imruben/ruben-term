@@ -39,7 +39,9 @@ project, server, port, launcher or action.
   (`Ctrl+Enter`), push, pull and fetch, switch or create branches, see the history, and
   create, edit, move, push or delete tags. With the GitHub CLI (`gh`, logged in with
   `gh auth login`) it also shows the GitHub Actions runs of the branch, with their jobs
-  and steps live, re-runs or cancels them, and creates or deletes releases. Files, commits, tags and releases have a button that opens them on GitHub. The diff
+  and steps live, re-runs or cancels them, and creates or deletes releases. The Files section lists
+  every file of the repo as folders (or filtered by name): open one to read or edit it,
+  or see its diff when it has changes. Files, commits, tags and releases have a button that opens them on GitHub. The diff
   opens in the side panel or over the terminals (Settings → Git, or the button in
   the diff). Even with the panel closed, the Git button in the top bar shows how many
   files have uncommitted changes and how many commits wait to be pushed (↑) or pulled

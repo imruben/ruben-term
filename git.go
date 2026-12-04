@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -670,4 +671,28 @@ func (e *environment) gitLog(ctx context.Context, root string, n int) ([]GitComm
 		return nil, err
 	}
 	return parseLog(out), nil
+}
+
+// gitFiles lists the files of the repo: the tracked ones and the new ones git does
+// not ignore, sorted.
+func (e *environment) gitFiles(ctx context.Context, root string) ([]string, error) {
+	out, err := e.git(ctx, root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	if err != nil {
+		return nil, err
+	}
+	return parseFiles(out), nil
+}
+
+func parseFiles(out string) []string {
+	seen := map[string]bool{}
+	files := []string{}
+	for _, f := range strings.Split(out, "\x00") {
+		if f == "" || seen[f] {
+			continue
+		}
+		seen[f] = true
+		files = append(files, f)
+	}
+	sort.Strings(files)
+	return files
 }

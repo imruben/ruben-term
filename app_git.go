@@ -223,3 +223,12 @@ func (a *App) GhDeleteRelease(profileID, root, tag string, withTag bool) error {
 	defer cancel()
 	return e.ghDeleteRelease(ctx, root, tag, withTag)
 }
+
+func (a *App) GitFiles(profileID, root string) ([]string, error) {
+	e, ctx, cancel, err := a.toolCtx(profileID, localTime)
+	if err != nil {
+		return []string{}, err
+	}
+	defer cancel()
+	return e.gitFiles(ctx, root)
+}

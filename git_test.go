@@ -211,3 +211,11 @@ func testGitRepo(t *testing.T, viaSh bool) {
 		t.Fatalf("push without a remote: %v", err)
 	}
 }
+
+func TestParseFiles(t *testing.T) {
+	got := parseFiles("b.go\x00a/x.txt\x00b.go\x00")
+	want := []string{"a/x.txt", "b.go"}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("parseFiles = %q, want %q", got, want)
+	}
+}
