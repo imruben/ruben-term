@@ -317,3 +317,18 @@ func TestFontFamilies(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestMoveAILaunchers(t *testing.T) {
+	cfg := defaultConfig()
+	cfg.Launchers = []Launcher{{Name: "Claude", Command: "claude --continue"}, {Name: "top", Command: "htop"}, {Name: "G", Command: `C:\bin\gemini.exe`}}
+	got := moveAILaunchers(cfg)
+	if len(got.Launchers) != 1 || got.Launchers[0].Command != "htop" {
+		t.Errorf("launchers: %+v", got.Launchers)
+	}
+	if len(got.AI.Tools) != 2 || got.AI.Tools[0].Name != "Claude" || got.AI.Tools[1].Name != "G" {
+		t.Errorf("tools: %+v", got.AI.Tools)
+	}
+	if kept := moveAILaunchers(Config{Launchers: []Launcher{{Command: "htop"}}, AI: defaultConfig().AI}); len(kept.AI.Tools) != 2 {
+		t.Errorf("defaults: %+v", kept.AI.Tools)
+	}
+}

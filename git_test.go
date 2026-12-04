@@ -219,3 +219,10 @@ func TestParseFiles(t *testing.T) {
 		t.Fatalf("parseFiles = %q, want %q", got, want)
 	}
 }
+
+func TestParseGrep(t *testing.T) {
+	got := parseGrep("a.go\x0012\x00\tfunc main() {\nbad line\nb/c.txt\x003\x00hello\n")
+	if len(got) != 2 || got[0] != (GitMatch{"a.go", 12, "func main() {"}) || got[1] != (GitMatch{"b/c.txt", 3, "hello"}) {
+		t.Fatalf("parseGrep = %+v", got)
+	}
+}

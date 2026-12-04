@@ -232,3 +232,12 @@ func (a *App) GitFiles(profileID, root string) ([]string, error) {
 	defer cancel()
 	return e.gitFiles(ctx, root)
 }
+
+func (a *App) GitGrep(profileID, root, query string) ([]GitMatch, error) {
+	e, ctx, cancel, err := a.toolCtx(profileID, localTime)
+	if err != nil {
+		return []GitMatch{}, err
+	}
+	defer cancel()
+	return e.gitGrep(ctx, root, query)
+}

@@ -15,14 +15,26 @@ It's a single small program (about 13 MB), not an Electron app.
 side-by-side or stacked panes. New tabs and panes open in the folder you're already
 in, and each tab is named after its folder or the program running in it.
 
-**One-click launchers.** Buttons at the top right start a program in a new tab, in
-the current folder. By default they are `Claude` and `opencode`, and you can change
-them to any command, such as `pnpm dev` or `ssh myserver`.
+**AI tools.** Settings → AI is where you pick the AI command-line tools you use:
+Claude, opencode, Gemini, Codex, Copilot, Aider and others with one click, or any
+command you type. Each one opens in a new tab, in the current folder, from the buttons
+at the top right, the palette or the Projects panel. The first one is the default. One
+switch turns every AI feature off (buttons, palette entries and the Copilot badge).
+
+**One-click launchers.** Your own programs, such as `pnpm dev` or `ssh myserver`, can
+also be buttons at the top right (Settings → Launchers).
 
 **Command palette.** Press `Ctrl+Shift+P` (`⌘K` on Mac) and type to find any tab,
-project, server, port, launcher or action.
+project, server, port, launcher or action. On a project, `Shift+Enter` opens it with
+your default AI tool, `Alt+1`…`Alt+9` (`⌥1`… on Mac) or the buttons on the row with
+another one.
 
 **Side panels:**
+- **Files** shows up when the pane is in a git repo: every file of the project as a
+  tree, with a filter. Open a file to read or edit it (`Ctrl+S` saves), or see its diff
+  when it has changes; open files and folders on GitHub or copy their path. Jump to any
+  file by name with `Ctrl+Shift+O` (`⌘O`), and search the text inside all the files
+  with `Ctrl+Shift+H` (`⌘⇧F`).
 - **Ports** lists every program listening on a port, which project it belongs to, and
   the Docker container behind it. Click a port to open it in the browser, or stop the
   program. Hide the ones you don't care about (like VS Code's helpers): by port, by
@@ -45,8 +57,9 @@ project, server, port, launcher or action.
   opens in the side panel or over the terminals (Settings → Git, or the button in
   the diff). Even with the panel closed, the Git button in the top bar shows how many
   files have uncommitted changes and how many commits wait to be pushed (↑) or pulled
-  (↓). Open it with `Ctrl+Shift+G` (`⌘⇧G` on macOS). While it shows a diff, the side panel
-  grows (up to 3/4 of the window) so the lines fit. Drag the panel's left edge to make it wider. Push and pull use your usual
+  (↓). Open it with `Ctrl+Shift+G` (`⌘⇧G` on macOS). While a file is open, the list of files
+  stays beside it (like VS Code) so you can switch files in one click; a button in
+  the file makes the panel wider so the lines fit. Drag the panel's left edge to make it wider. Push and pull use your usual
   git login (SSH key or credential helper) on the machine the pane runs on; when git
   needs a password, the panel offers to run the command in a terminal.
 
@@ -55,7 +68,7 @@ premium requests you've used this month, with a ring that fills up and changes c
 as you get near the limit (the same numbers as github.com/settings/copilot/features).
 Click it for the exact count, how many are left, when it resets and how many you can
 use per day until then. It updates every 10 minutes and needs the GitHub
-CLI (`gh`, logged in with `gh auth login`). Turn it off in Settings → General.
+CLI (`gh`, logged in with `gh auth login`). Turn it off in Settings → AI.
 
 **Picks up where you left off.** Close the app and reopen it to get the same tabs,
 panes and folders back. Programs from your launchers (Claude, opencode…) and ssh start
@@ -84,7 +97,8 @@ zoom, light and dark themes, and a dot on any tab that wants your attention.
 | Next / previous tab | `Ctrl+Shift+→` / `←` | `⌘⇧→` / `←` |
 | Close pane | `Ctrl+Shift+W` | `⌘W` |
 | Command palette | `Ctrl+Shift+P` | `⌘K` |
-| Ports / SSH / Projects / Git panel | `Ctrl+Shift+1` / `2` / `3` / `4` (Git also `Ctrl+Shift+G`) | `⌃1` / `⌃2` / `⌃3` / `⌃4` (Git also `⌘⇧G`) |
+| Ports / SSH / Projects / Git / Files panel | `Ctrl+Shift+1` … `5` (Git also `Ctrl+Shift+G`) | `⌃1` … `⌃5` (Git also `⌘⇧G`) |
+| Open a file by name / search inside the files | `Ctrl+Shift+O` / `Ctrl+Shift+H` | `⌘O` / `⌘⇧F` |
 | Git diff: next change / next file | `F7` / `F8` (with `Shift`: previous) | same |
 | Find | `Ctrl+Shift+F` | `⌘F` |
 | Settings | `Ctrl+,` | `⌘,` |

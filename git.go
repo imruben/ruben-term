@@ -696,3 +696,53 @@ func parseFiles(out string) []string {
 	sort.Strings(files)
 	return files
 }
+
+// GitMatch is a line found by gitGrep.
+type GitMatch struct {
+	Path string `json:"path"`
+	Line int    `json:"line"`
+	Text string `json:"text"`
+}
+
+const maxMatches = 300
+
+// gitGrep looks for text (any case, not a pattern) in the files of the repo,
+// tracked or new, and gives at most maxMatches lines.
+func (e *environment) gitGrep(ctx context.Context, root, query string) ([]GitMatch, error) {
+	if strings.TrimSpace(query) == "" {
+		return []GitMatch{}, nil
+	}
+	out, err := e.git(ctx, root, "grep", "-n", "-z", "-I", "-i", "-F", "--untracked", "--max-count=20", "-e", query)
+	if err != nil && strings.TrimSpace(out) == "" {
+		msg := strings.ToLower(err.Error())
+		if strings.Contains(msg, "fatal") || strings.Contains(msg, "error") || strings.Contains(msg, "not installed") {
+			return nil, err
+		}
+		return []GitMatch{}, nil // exit status 1: nothing found
+	}
+	return parseGrep(out), nil
+}
+
+// parseGrep reads `git grep -n -z`: path NUL line NUL text, one match a line.
+func parseGrep(out string) []GitMatch {
+	ms := []GitMatch{}
+	for _, l := range strings.Split(out, "\n") {
+		parts := strings.SplitN(l, "\x00", 3)
+		if len(parts) < 3 {
+			continue
+		}
+		n, err := strconv.Atoi(parts[1])
+		if err != nil {
+			continue
+		}
+		text := strings.TrimSpace(strings.TrimSuffix(parts[2], "\r"))
+		if len(text) > 300 {
+			text = text[:300]
+		}
+		ms = append(ms, GitMatch{Path: parts[0], Line: n, Text: text})
+		if len(ms) >= maxMatches {
+			break
+		}
+	}
+	return ms
+}

@@ -645,6 +645,7 @@ function buildLayout(tab, node, fallbackProfile, screens, savedAt) {
 // launchers (Claude, opencode, your own) and ssh start again, Claude and opencode
 // continuing their last conversation; anything else waits at the prompt for Enter.
 const RESUMABLE = { claude: '--continue', opencode: '--continue' };
+const AI_PROGRAMS = ['claude', 'opencode', 'gemini', 'codex', 'copilot', 'aider', 'cursor-agent', 'qwen', 'crush', 'amp', 'goose'];
 const progName = (cmd) => (cmd.trim().split(/\s+/)[0] || '').replace(/^.*[\\/]/, '').replace(/\.exe$/i, '');
 function restartPlan(cmd, profileId) {
   cmd = (cmd || '').trim();
@@ -654,7 +655,8 @@ function restartPlan(cmd, profileId) {
   const prog = progName(cmd);
   const args = words.slice(1);
   if (prog === 'ssh') return { run: cmd };
-  const launched = (cfg.launchers || []).some((l) => l && l.command && progName(l.command) === prog);
+  if (!aiOn() && AI_PROGRAMS.includes(prog)) return typed;
+  const launched = allLaunchers().some((l) => l && l.command && progName(l.command) === prog);
   if (RESUMABLE[prog] !== undefined) {
     if (args.some((a) => a === '-p' || a === '--print')) return typed;          // one answer, not a session
     if (args.some((a) => /^(-c|--continue|-r|--resume)$/.test(a))) return { run: cmd };
@@ -850,7 +852,9 @@ function paste(p) {
 // ───────────────────────── keys ─────────────────────────
 
 const ARROWS = { ArrowLeft: 'focusLeft', ArrowRight: 'focusRight', ArrowUp: 'focusUp', ArrowDown: 'focusDown' };
-const VIEWS = ['ports', 'ssh', 'projects', 'git'];
+const VIEWS = ['ports', 'ssh', 'projects', 'git', 'files'];
+// Git and Files share the Git panel: Files shows only the repo's files.
+const gitView = () => view === 'git' || view === 'files';
 
 // The app's own shortcuts. macOS uses ⌘; Windows and Linux use Ctrl+Shift, so that
 // Ctrl+C, Ctrl+R, Ctrl+W… keep going to the shell. Ctrl+Alt is only ours with the
@@ -862,28 +866,28 @@ function shortcut(ev) {
   const code = ev.code;
   if (ev.ctrlKey && !ev.altKey && !ev.metaKey && k === 'Tab') return ev.shiftKey ? 'prev' : 'next';
   if (isMac) {
-    if (ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey && /^Digit[1-4]$/.test(code)) return VIEWS[code.slice(5) - 1];
+    if (ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey && /^Digit[1-5]$/.test(code)) return VIEWS[code.slice(5) - 1];
     if (!ev.metaKey || ev.ctrlKey) return null;
     if (ev.altKey) return !ev.shiftKey && ARROWS[k] ? ARROWS[k] : null;
     if (ev.shiftKey) {
-      return k === 'p' ? 'palette' : k === 'g' ? 'git' : k === 'd' ? 'splitDown' : k === 'Enter' ? 'zoom'
+      return k === 'p' ? 'palette' : k === 'g' ? 'git' : k === 'f' ? 'searchFiles' : k === 'd' ? 'splitDown' : k === 'Enter' ? 'zoom'
         : (k === '[' || k === '{' || k === 'ArrowLeft') ? 'prev' : (k === ']' || k === '}' || k === 'ArrowRight') ? 'next' : null;
     }
     if (/^Digit[1-9]$/.test(code)) return 'tab' + code.slice(5);
     if (code === 'Slash') return 'keys';
-    return { t: 'new', w: 'close', d: 'splitRight', k: 'palette', p: 'palette', b: 'panel', f: 'find', ',': 'config',
+    return { t: 'new', w: 'close', d: 'splitRight', k: 'palette', p: 'palette', o: 'openFile', b: 'panel', f: 'find', ',': 'config',
       '[': 'paneLeft', ']': 'paneRight', '=': 'zoomIn', '+': 'zoomIn', '-': 'zoomOut', '0': 'zoomReset' }[k] || null;
   }
   if (ev.altKey && !ev.ctrlKey && !ev.shiftKey && !ev.metaKey && /^Digit[1-9]$/.test(code)) return 'tab' + code.slice(5);
   if (ev.ctrlKey && ev.altKey && !ev.shiftKey && !ev.metaKey) return ARROWS[k] || null;
   if (!ev.ctrlKey || ev.altKey || ev.metaKey) return null;
   if (ev.shiftKey) {
-    if (/^Digit[1-4]$/.test(code)) return VIEWS[code.slice(5) - 1];
+    if (/^Digit[1-5]$/.test(code)) return VIEWS[code.slice(5) - 1];
     if (k === 'Enter') return 'zoom';
     if (k === 'ArrowLeft') return 'prev';
     if (k === 'ArrowRight') return 'next';
     if (code === 'Slash') return 'keys';
-    return { t: 'new', w: 'close', d: 'splitRight', e: 'splitDown', g: 'git', p: 'palette', b: 'panel', f: 'find', c: 'copy', v: 'paste' }[k] || null;
+    return { t: 'new', w: 'close', d: 'splitRight', e: 'splitDown', g: 'git', o: 'openFile', h: 'searchFiles', p: 'palette', b: 'panel', f: 'find', c: 'copy', v: 'paste' }[k] || null;
   }
   if (k === '=' || k === '+') return 'zoomIn';
   if (k === '-') return 'zoomOut';
@@ -913,7 +917,9 @@ function run(action) {
     case 'zoom': toggleZoom(); break;
     case 'palette': togglePalette(); break;
     case 'panel': showView(view ? '' : lastView); break;
-    case 'ports': case 'ssh': case 'projects': case 'git': showView(view === action ? '' : action); break;
+    case 'ports': case 'ssh': case 'projects': case 'git': case 'files': showView(view === action ? '' : action); break;
+    case 'openFile': openPicker('files'); break;
+    case 'searchFiles': openPicker('grep'); break;
     case 'find': openFind(); break;
     case 'copy': if (p) copySelection(p); break;
     case 'paste': if (p) paste(p); break;
@@ -971,7 +977,7 @@ window.addEventListener('keydown', (ev) => {
       $('git-files').replaceChildren(...fileTree());
       return;
     }
-    if (view === 'git' && $('panel').contains(ev.target)) {
+    if (gitView() && $('panel').contains(ev.target)) {
       if (ev.target.closest('.cm-editor') && ev.target.closest('.cm-editor').querySelector('.cm-panels')) return;   // its search box
       ev.preventDefault();
       if (git.open) { closeDiff(); return; }
@@ -1024,6 +1030,11 @@ $('find-close').addEventListener('click', () => { closeFind(); if (cur()) cur().
 
 // ───────────────────────── launchers, profiles, the bar ─────────────────────────
 
+// The AI tools (none while AI is off) and the launchers: AI tools first.
+function aiOn() { return !!(cfg.ai && cfg.ai.enabled); }
+function aiTools() { return aiOn() ? cfg.ai.tools || [] : []; }
+function allLaunchers() { return [...aiTools(), ...(cfg.launchers || [])]; }
+
 // Starts a launcher (Claude, opencode…) in a new tab, in the folder of the pane you are in.
 function launch(l, where) {
   const p = cur();
@@ -1034,7 +1045,7 @@ function launch(l, where) {
 function renderBar() {
   const box = $('launchers');
   box.replaceChildren();
-  for (const l of (cfg.launchers || []).slice(0, 3)) {
+  for (const l of allLaunchers().slice(0, 3)) {
     box.append(el('button', {
       class: 'launcher', text: l.name, title: `${l.command} · in a new tab, in this folder`,
       onclick: () => launch(l),
@@ -1078,9 +1089,8 @@ $('bar').addEventListener('dblclick', (ev) => {       // like a title bar
 $('tabs').addEventListener('wheel', (ev) => {
   if (ev.deltaY) { stepTab(ev.deltaY > 0 ? 1 : -1); ev.preventDefault(); }
 }, { passive: false });
-window.addEventListener('resize', () => { if (view === 'git') layoutGit(); });
 window.addEventListener('focus', () => { if (view === 'ports') refreshPorts(); gitSoon(); });
-window.addEventListener('resize', () => { if (view === 'git') layoutGit(); });
+window.addEventListener('resize', () => { if (gitView()) layoutGit(); });
 
 // ───────────────────────── side panels: ports · ssh · projects ─────────────────────────
 // One at a time, each with its own button and key. They look at the machine of the
@@ -1095,18 +1105,18 @@ function showView(name) {
   const was = view;
   view = VIEWS.includes(name) ? name : '';
   if (view) lastView = view;
-  if (was === 'git' && view !== 'git') { saveDiff(true); }
-  if (view === 'git' && was !== 'git') git.wide = cfg.git.view === 'overlay';
+  if ((was === 'git' || was === 'files') && !gitView()) { saveDiff(true); }
+  if (gitView() && was !== 'git' && was !== 'files') git.wide = cfg.git.view === 'overlay';
   layoutGit();
   restartGitTimer();
   $('panel').hidden = !view;
-  for (const v of VIEWS) $('v-' + v).hidden = v !== view;
+  for (const v of VIEWS) if (v !== 'files') $('v-' + v).hidden = v !== (view === 'files' ? 'git' : view);
   document.querySelectorAll('.view-btn').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === view)));
   clearInterval(portsTimer);
   if (view === 'ports') portsTimer = setInterval(() => { if (document.hasFocus()) refreshPorts(); }, 4000);
   refreshPanel();
   if (view === 'projects') { $('projects-filter').focus(); $('projects-filter').select(); }
-  else if (view === 'git' && git.wide) focusPanel();
+  else if (gitView() && git.wide) focusPanel();
   else if (cur()) cur().term.focus();
 }
 
@@ -1116,7 +1126,7 @@ function refreshPanel() {
   if (view === 'ports') { renderPorts(); refreshPorts(); }
   if (view === 'ssh') { renderSSH(); loadSSH(pid); }
   if (view === 'projects') { renderProjects(); loadProjects(pid); }
-  if (view === 'git') { renderGit(); refreshGit(true); } else badgeSoon();
+  if (gitView()) { renderGit(); refreshGit(true); } else badgeSoon();
 }
 
 let portsBusy = false;
@@ -1284,7 +1294,7 @@ function renderProjects() {
   const all = known(pid).projects;
   const box = $('projects');
   const words = $('projects-filter').value.toLowerCase().split(/\s+/).filter(Boolean);
-  const launchers = (cfg.launchers || []).slice(0, 2);
+  const launchers = allLaunchers().slice(0, 2);
   const folded = stored('rt.folded', {});
   if (!all) { $('projects-count').textContent = ''; box.replaceChildren(el('div', { class: 'empty', text: 'looking…' })); return; }
   const shown = all.filter((p) => words.every((w) => p.name.toLowerCase().includes(w) || p.root.toLowerCase() === w));
@@ -1401,9 +1411,12 @@ const git = {
   files: null,         // every file of the repo (the Files section), when it is open
   dirs: new Set(),     // the folders unfolded in it
   filter: '',          // what the Files section is filtered by
-  noFit: false,        // the panel was dragged while showing a diff: do not grow it
+  fit: false,          // the panel grows so the lines of the open file fit (the button)
+  keepW: 0,            // the width while files are open (it only grows)
+  loading: null,       // the file being opened, while the last one still shows
+  openW: 0,            // the width you dragged the panel to with a file open
+  noList: false,       // a file open in the side panel hides the list (you asked)
   focus: null,         // only the changes (true) or the whole file, for now
-  noFit: false,        // the panel was dragged while showing a diff: do not grow it
   doing: '',           // a push, pull… that is running
   msgs: new Map(),     // repo → the commit message being written
   gh: new Map(),       // repo → GhInfo (or 'asking')
@@ -1441,7 +1454,7 @@ function badgeSoon() {
   badgeSoonTimer = setTimeout(checkBadge, 300);
 }
 async function checkBadge() {
-  if (view === 'git' || badgeBusy) return;
+  if (gitView() || badgeBusy) return;
   const p = cur();
   if (!p || !p.cwd) { setGitBadge(null); return; }
   badgeBusy = true;
@@ -1460,6 +1473,7 @@ function setGitBadge(st) {
   if (ahead) parts.push(el('span', { class: 'vb-sync', text: '↑' + ahead }));
   b.replaceChildren(el('span', { text: 'Git' }), ...parts);
   b.classList.toggle('dirty', n > 0);
+  $('files-btn').hidden = !repo && view !== 'files';
   const keys = keyText('git');
   const what = !repo ? 'Git' : [n ? `${n} uncommitted ${n === 1 ? 'change' : 'changes'}` : 'No uncommitted changes',
     ahead ? `${ahead} to push` : '', behind ? `${behind} to pull` : ''].filter(Boolean).join(' · ');
@@ -1468,20 +1482,20 @@ function setGitBadge(st) {
 
 // Looks again a moment after something happened (a command ended, the folder changed).
 function gitSoon(full) {
-  if (view !== 'git') { badgeSoon(); return; }
+  if (!gitView()) { badgeSoon(); return; }
   clearTimeout(gitSoonTimer);
   gitSoonTimer = setTimeout(() => refreshGit(full), 300);
 }
 function restartGitTimer() {
   clearInterval(gitTimer);
   if (cfg.git.refresh > 0) {
-    gitTimer = setInterval(() => { if (document.hasFocus()) { if (view === 'git') refreshGit(); else checkBadge(); } }, cfg.git.refresh * 1000);
+    gitTimer = setInterval(() => { if (document.hasFocus()) { if (gitView()) refreshGit(); else checkBadge(); } }, cfg.git.refresh * 1000);
   }
 }
 
 // full: the history, tags, releases and runs too.
 async function refreshGit(full) {
-  if (view !== 'git') return;
+  if (!gitView()) return;
   if (git.busy) { git.again = git.again === 'full' || full ? 'full' : 'yes'; return; }
   const p = cur();
   const pid = panelProfile();
@@ -1530,7 +1544,7 @@ async function loadGitExtras() {
   const fold = gitFolded();
   const same = () => root === gitRoot() && pid === git.pid;
   const jobs = [];
-  if (fold.files === false) jobs.push(api.GitFiles(pid, root).then((f) => { if (same()) git.files = f; }));
+  if (fold.files === false || view === 'files') jobs.push(api.GitFiles(pid, root).then((f) => { if (same()) git.files = f; }));
   if (!fold.history) jobs.push(api.GitLog(pid, root).then((l) => { if (same()) git.log = l; }));
   if (!fold.tags) jobs.push(api.GitTags(pid, root).then((t) => { if (same()) git.tags = t; }));
   if (cfg.git.github) jobs.push(ghInfo(pid, root).then((info) => {
@@ -1600,7 +1614,7 @@ async function loadJobs(id, quiet) {
 const runActive = (r) => r.status !== 'completed';
 // Workflow runs: every 10 seconds while one runs, every minute otherwise.
 setInterval(() => {
-  if (view !== 'git' || !document.hasFocus() || gitFolded().actions || !cfg.git.github) return;
+  if (!gitView() || !document.hasFocus() || gitFolded().actions || !cfg.git.github) return;
   const live = (git.runs || []).some(runActive);
   if (live || Date.now() - git.runsAt > 60000) loadRuns();
 }, 10000);
@@ -1611,7 +1625,7 @@ setInterval(() => {
 // the window); the width you set or dragged is the least it gets.
 function diffWidth() {
   const d = git.diff;
-  if (!d || d.binary || d.tooBig || cfg.git.wordWrap || git.noFit) return 0;
+  if (!d || d.binary || d.tooBig || cfg.git.wordWrap) return 0;
   let cols = 0;
   for (const text of [d.original || '', d.modified || '']) {
     for (const line of text.split('\n')) cols = Math.max(cols, line.replace(/\t/g, '    ').length);
@@ -1624,32 +1638,27 @@ function diffWidth() {
   return Math.round(Math.min(want, window.innerWidth * 0.75));
 }
 
-function layoutGit() {
-// The side panel grows while it shows a diff, so its longest lines fit (up to 75% of
-// the window); the width you set or dragged is the least it gets.
-function diffWidth() {
-  const d = git.diff;
-  if (!d || d.binary || d.tooBig || cfg.git.wordWrap || git.noFit) return 0;
-  let cols = 0;
-  for (const text of [d.original || '', d.modified || '']) {
-    for (const line of text.split('\n')) cols = Math.max(cols, line.replace(/\t/g, '    ').length);
-  }
-  const ctx = diffWidth.ctx || (diffWidth.ctx = document.createElement('canvas').getContext('2d'));
-  ctx.font = `${Math.max(10, fontSize - 0.5)}px ${cfg.fontFamily}`;
-  const ch = ctx.measureText('0').width;
-  const sides = (git.style || cfg.git.diffStyle) === 'inline' ? 1 : 2;
-  const want = sides * (Math.min(cols, 200) * ch + 70) + 20;
-  return Math.round(Math.min(want, window.innerWidth * 0.75));
-}
+// With a file open in the side panel, the list stays beside it (like VS Code), so you
+// can switch files without going back; unless you hid it or the window is too small.
+const LIST_W = 280;
+const listBeside = () => !git.wide && !!git.open && !git.noList && window.innerWidth >= 900;
 
-  const on = view === 'git';
+function layoutGit() {
+  const on = gitView();
   const panel = $('panel');
+  const beside = on && listBeside();
   panel.classList.toggle('git', on);
   panel.classList.toggle('wide', on && git.wide);
-  panel.style.width = on && !git.wide ? `${Math.max(cfg.git.panelWidth, git.open ? diffWidth() : 0)}px` : '';
+  panel.classList.toggle('beside', beside);
+  const fit = git.open && git.fit ? diffWidth() : 0;
+  let w = beside ? Math.min(Math.max(cfg.git.panelWidth, LIST_W + Math.max(fit, 480)), window.innerWidth * 0.85)
+    : Math.max(cfg.git.panelWidth, fit);
+  // Going from file to file it does not shrink, so the panel does not jump around.
+  if (on && git.open) { w = Math.max(w, Math.min(git.keepW, window.innerWidth * 0.85)); git.keepW = w; } else git.keepW = 0;
+  panel.style.width = on && !git.wide ? `${Math.round(git.open && git.openW ? Math.min(git.openW, window.innerWidth - 160) : w)}px` : '';
   $('panel-grip').hidden = !on || git.wide;
   const showDiff = on && (!!git.open || git.wide);
-  document.querySelector('#v-git .git-side').hidden = on && !git.wide && !!git.open;
+  document.querySelector('#v-git .git-side').hidden = on && !git.wide && !!git.open && !beside;
   document.querySelector('#v-git .git-diff').hidden = !showDiff;
   if (showDiff && !git.open) {
     $('git-diff-title').replaceChildren();
@@ -1688,17 +1697,24 @@ const ICON = {
   save: 'M3 3h8l2 2v8H3zM5.5 3v3h4.5V3M5.5 13v-4h5v4',
   x: 'M4 4l8 8M12 4l-8 8',
   copy: 'M5.5 5.5h7v7h-7zM3.5 10.5v-7h7',
+  grow: 'M2 8h12M5 5L2 8l3 3M11 5l3 3-3 3',
+  shrink: 'M1.5 8h4.5M13.5 8H9M4 5l3 3-3 3M12 5L9 8l3 3',
+  list: 'M2.5 3.5h11v9h-11zM6 3.5v9',
   fold: 'M5 2.5l3 3 3-3M5 13.5l3-3 3 3M2.5 8h11',
   unfold: 'M5 5.5l3-3 3 3M5 10.5l3 3 3-3M2.5 8h11',
 };
 
 // The branch bar, the commit box and the lists.
 function renderGit() {
-  if (view !== 'git') return;
+  if (!gitView()) return;
   const st = git.st;
   const repo = !!(st && st.repo);
-  $('git-repo').hidden = !repo;
-  $('git-count').textContent = repo && st.files.length ? String(st.files.length) : '';
+  const files = view === 'files';
+  $('v-git').querySelector('h2 > span').textContent = files ? 'Files' : 'Git';
+  $('git-more').hidden = files;
+  $('git-repo').hidden = !repo || files;
+  $('git-count').textContent = files ? (repo && git.files ? String(git.files.length) : '')
+    : repo && st.files.length ? String(st.files.length) : '';
   const box = $('git-lists');
   layoutGit();
   if (!repo) {
@@ -1710,6 +1726,11 @@ function renderGit() {
     return;
   }
   setGitBadge(st);
+  if (files) {
+    keepFocus(box, () => box.replaceChildren(filesInput(), el('ul', { class: 'rows', id: 'git-files' }, ...fileTree())));
+    if (git.open) renderDiffHead();
+    return;
+  }
   renderGitBar();
   keepFocus(box, () => box.replaceChildren(...gitLists()));
   if (git.open) renderDiffHead();
@@ -1857,16 +1878,21 @@ function filesGroup() {
   const open = gitFolded().files === false;
   const files = git.files;
   if (!open) return gitGroup('files', 'Files', '', [], null, { open: false });
-  const input = git.filterInput || (git.filterInput = el('input', {
-    type: 'search', class: 'git-filter', placeholder: 'Find a file', spellcheck: 'false', 'aria-label': 'Find a file',
-    oninput: (ev) => { git.filter = ev.target.value; $('git-files').replaceChildren(...fileTree()); },
-  }));
-  input.value = git.filter;
-  const box = el('div', { class: 'git-files-box' }, input, el('ul', { class: 'rows', id: 'git-files' }, ...fileTree()));
+  const box = el('div', { class: 'git-files-box' }, filesInput(), el('ul', { class: 'rows', id: 'git-files' }, ...fileTree()));
   return gitGroup('files', 'Files', files ? files.length : '', [
     ...(ghPage('') ? [gitAct(ICON.open, 'Open the repo on GitHub', () => api.OpenURL(ghPage(`/tree/${ghRef()}`)))] : []),
     gitAct(ICON.fold, 'Fold every folder', () => { git.dirs.clear(); renderGit(); }),
   ], box, { open: true });
+}
+
+function filesInput() {
+  const input = git.filterInput || (git.filterInput = el('input', {
+    type: 'search', class: 'git-filter', placeholder: 'Filter files', spellcheck: 'false', 'aria-label': 'Filter files',
+    oninput: (ev) => { git.filter = ev.target.value; $('git-files').replaceChildren(...fileTree()); },
+  }));
+  input.value = git.filter;
+  input.title = `Search inside the files: ${keyText('searchFiles')} · open a file by name: ${keyText('openFile')}`;
+  return input;
 }
 
 function fileTree() {
@@ -1937,7 +1963,14 @@ function treeFile(path, depth, marks, flat) {
 }
 
 // A file from the Files section: its diff when it has changes, else the file itself.
-function openRepoFile(path) {
+// line: open the file itself at that line (from a search), even when it has changes.
+function openRepoFile(path, line) {
+  if (line) {
+    git.gotoLine = line;
+    if (git.open && git.open.plain && git.open.file.path === path && git.view) { gotoLine(); return; }
+    openDiff({ path, kind: 'untracked', x: '?', y: '?' }, false, true);
+    return;
+  }
   const f = git.st.files.find((x) => x.path === path);
   if (f) { openDiff(f, f.kind !== 'conflict' && !isChanged(f) && isStaged(f)); return; }
   openDiff({ path, kind: 'untracked', x: '?', y: '?' }, false, true);
@@ -2371,9 +2404,8 @@ $('panel-grip').addEventListener('pointerdown', (ev) => {
     grip.removeEventListener('pointerup', up);
     grip.removeEventListener('pointercancel', up);
     const w = panel.offsetWidth;
-    if (git.open) git.noFit = true;     // dragged by hand: keep that width from now on
+    if (git.open) { git.openW = w; return; }    // dragged with a file open: that width, while files are open
     if (w === cfg.git.panelWidth) return;
-    if (git.open) git.noFit = true;     // dragged by hand: keep that width from now on
     cfg.git.panelWidth = w;
     api.SaveConfig(cfg).then((b) => { boot = b; cfg = b.config; }).catch(() => {});
   };
@@ -2414,21 +2446,33 @@ async function openDiff(f, staged, plain) {
     return;
   }
   if (!await saveDiff(true)) return;
-  destroyEditor();
-  git.open = { file: f, staged, plain: !!plain };
-  git.diff = null;
+  // From one file to the next the old one stays (read-only) until the new one is
+  // there, so nothing flashes; "looking…" only when it takes a while.
+  const switching = !!(git.open && git.view);
+  const o = { file: f, staged, plain: !!plain };
+  git.open = o;
+  git.loading = o;
+  if (switching) {
+    git.edit.contentDOM.setAttribute('contenteditable', 'false');
+    setTimeout(() => { if (git.loading === o) $('git-editor').replaceChildren(el('div', { class: 'git-note', text: 'looking…' })); }, 400);
+  } else {
+    destroyEditor();
+    git.diff = null;
+    $('git-editor').replaceChildren(el('div', { class: 'git-note', text: 'looking…' }));
+  }
   layoutGit();
   renderDiffHead();
-  $('git-editor').replaceChildren(el('div', { class: 'git-note', text: 'looking…' }));
   renderGit();
   let d;
   try {
     d = await api.GitDiff(git.pid, gitRoot(), f, staged);
   } catch (err) {
+    if (git.open && git.open.file === f) git.loading = null;
     if (git.open && git.open.file === f) $('git-editor').replaceChildren(el('div', { class: 'git-note', text: String(err.message || err) }));
     return;
   }
   if (!git.open || git.open.file !== f) return;
+  git.loading = null;
   git.diff = d;
   buildEditor(true);
   renderDiffHead();
@@ -2437,7 +2481,7 @@ async function openDiff(f, staged, plain) {
 // The file changed on disk, or was staged: show it again, unless you are editing it.
 async function reloadDiff() {
   const o = git.open;
-  if (!o || git.dirty || !git.diff) return;
+  if (!o || git.dirty || !git.diff || git.loading) return;
   if (o.plain) {
     let d;
     try { d = await api.GitDiff(git.pid, gitRoot(), o.file, false); } catch (_) { return; }
@@ -2455,6 +2499,16 @@ async function reloadDiff() {
   if (d.original === git.diff.original && d.modified === git.diff.modified && d.editable === git.diff.editable) return;
   git.diff = d;
   buildEditor(false);
+}
+
+function gotoLine() {
+  const n = git.gotoLine;
+  git.gotoLine = 0;
+  if (!n || !git.edit) return;
+  const doc = git.edit.state.doc;
+  const line = doc.line(Math.max(1, Math.min(n, doc.lines)));
+  git.edit.dispatch({ selection: { anchor: line.from, head: line.to }, effects: CM.EditorView.scrollIntoView(line.from, { y: 'center' }) });
+  git.edit.focus();
 }
 
 function destroyEditor() {
@@ -2507,7 +2561,7 @@ function buildEditor(first) {
     git.edit = git.view;
     git.saved = d.modified;
     git.dirty = false;
-    if (first) requestAnimationFrame(() => { if (git.edit) git.edit.focus(); });
+    if (first) requestAnimationFrame(() => { if (git.edit) { git.edit.focus(); gotoLine(); } });
     else requestAnimationFrame(() => { const sc = scroller(); if (sc) sc.scrollTop = top; });
     return;
   }
@@ -2576,15 +2630,36 @@ async function closeDiff(nosave) {
   if (!nosave && !await saveDiff(true)) return;
   const was = git.open;
   destroyEditor();
+  git.loading = null;
   git.open = null;
   git.diff = null;
   layoutGit();
-  if (view === 'git' && git.st) renderGit();
+  if (gitView() && git.st) renderGit();
   if (was) {     // back to its row
     const row = [...$('git-lists').querySelectorAll('[data-k]')].find((r) => r.dataset.k === (was.plain ? 'f:' : was.staged ? 's:' : 'w:') + was.file.path);
     const target = row ? row.querySelector('.main') : $('git-lists').querySelector('.row .main');
-    if (target && view === 'git') target.focus();
+    if (target && gitView()) target.focus();
   }
+}
+
+function fitTool() {
+  if (git.wide) return null;
+  return gitTool(git.fit ? ICON.shrink : ICON.grow, git.fit ? 'Back to the normal width' : 'Make it wider so the lines fit', () => {
+    git.fit = !git.fit;
+    git.keepW = 0;
+    git.openW = 0;
+    layoutGit();
+    renderDiffHead();
+  });
+}
+
+function listTool() {
+  if (git.wide) return null;
+  return gitTool(ICON.list, git.noList ? 'Show the file list beside it' : 'Hide the file list', () => {
+    git.noList = !git.noList;
+    layoutGit();
+    renderDiffHead();
+  });
 }
 
 function renderDiffHead() {
@@ -2594,7 +2669,7 @@ function renderDiffHead() {
   const name = baseName(f.path);
   const dir = f.path.length > name.length ? f.path.slice(0, -name.length - 1) : '';
   const what = o.plain ? 'file' : o.staged ? 'staged' : f.kind === 'untracked' ? 'new file' : f.kind === 'conflict' ? 'conflict' : 'changes';
-  $('git-back').hidden = git.wide;
+  $('git-back').hidden = git.wide || listBeside();
   $('git-diff-title').replaceChildren(...[
     el('span', { class: 'name', text: name, title: f.path }),
     git.dirty ? el('span', { class: 'dirty', title: 'Not saved', text: '●' }) : null,
@@ -2607,6 +2682,8 @@ function renderDiffHead() {
     $('git-diff-tools').replaceChildren(...[
       gh ? gitTool(ICON.open, 'Open on GitHub', () => api.OpenURL(gh)) : null,
       d && d.editable ? gitTool(ICON.save, `Save (${isMac ? '⌘S' : 'Ctrl+S'})`, () => saveDiff(), { disabled: !git.dirty }) : null,
+      fitTool(),
+      listTool(),
       gitTool(git.wide ? ICON.narrow : ICON.wide, git.wide ? 'Back to the side panel' : 'Over the terminals', () => toggleGitWide()),
       gitTool(ICON.x, 'Close (Esc)', () => closeDiff())].filter(Boolean));
     return;
@@ -2632,9 +2709,11 @@ function renderDiffHead() {
   if (o.staged) tools.push(gitTool(ICON.minus, 'Unstage this file', () => gitDo(() => api.GitUnstage(git.pid, gitRoot(), [f.path]))));
   else tools.push(gitTool(ICON.plus, 'Stage this file', async () => { if (await saveDiff(true)) gitDo(() => api.GitStage(git.pid, gitRoot(), [f.path])); }));
   tools.push(
+    fitTool(),
+    listTool(),
     gitTool(git.wide ? ICON.narrow : ICON.wide, git.wide ? 'Back to the side panel' : 'Over the terminals', () => toggleGitWide()),
     gitTool(ICON.x, 'Close (Esc)', () => closeDiff()));
-  $('git-diff-tools').replaceChildren(...tools);
+  $('git-diff-tools').replaceChildren(...tools.filter(Boolean));
 }
 
 // The editor in the colours of the terminal.
@@ -2695,7 +2774,7 @@ function langFor(file) {
 
 // Esc in the editor closes the diff (after its search box, when that is open).
 document.addEventListener('keydown', (ev) => {
-  if (view !== 'git' || !$('dialog').hidden || !$('settings').hidden) return;
+  if (!gitView() || !$('dialog').hidden || !$('settings').hidden) return;
   const inGit = $('v-git').contains(ev.target);
   if (ev.key === 'F8' && (git.open || inGit)) { ev.preventDefault(); stepFile(ev.shiftKey ? -1 : 1); return; }
   if (ev.key === 'F7' && git.open && !ev.target.closest('.cm-editor')) { ev.preventDefault(); stepChange(ev.shiftKey ? -1 : 1); }
@@ -2777,10 +2856,15 @@ const KEYMAP = [
     ['SSH', 'ssh', ['Ctrl+Shift+2'], ['⌃2']],
     ['Projects', 'projects', ['Ctrl+Shift+3'], ['⌃3']],
     ['Git', 'git', ['Ctrl+Shift+G', 'Ctrl+Shift+4'], ['⌘⇧G', '⌃4']],
+    ['Files', 'files', ['Ctrl+Shift+5'], ['⌃5']],
     ['Show / hide the last panel', 'panel', ['Ctrl+Shift+B'], ['⌘B']],
     ['Go into the open panel', '', ['Ctrl+Alt+→'], ['⌘⌥→']],
     ['Move in the panel', '', ['↑ ↓', '← →'], ['↑ ↓', '← →']],
     ['Back to the terminal', '', ['Esc', 'Ctrl+Alt+←'], ['Esc', '⌘⌥←']],
+  ]],
+  ['Files', [
+    ['Open a file by name', 'openFile', ['Ctrl+Shift+O'], ['⌘O']],
+    ['Search inside the files', 'searchFiles', ['Ctrl+Shift+H'], ['⌘⇧F']],
   ]],
   ['Git panel', [
     ['Commit (in the message box)', '', ['Ctrl+Enter'], ['⌘Enter']],
@@ -2852,6 +2936,9 @@ function paletteSource() {
   const p0 = cur();
   const here = p0 && p0.cwd ? shortPath(p0.cwd) : '';
   const items = [];
+  for (const l of aiTools()) {
+    items.push({ kind: 'ai', label: l.name, hint: here ? `in ${here}` : l.command, search: l.command, run: () => launch(l) });
+  }
   for (const l of cfg.launchers || []) {
     items.push({ kind: 'run', label: l.name, hint: here ? `in ${here}` : l.command, search: l.command, run: () => launch(l) });
   }
@@ -2875,6 +2962,9 @@ function paletteSource() {
     { kind: 'panel', label: 'SSH', hint: 'your servers and ~/.ssh/config', keys: keyText('ssh'), run: () => showView('ssh') },
     { kind: 'panel', label: 'Projects', hint: 'your project folders', keys: keyText('projects'), run: () => showView('projects') },
     { kind: 'panel', label: 'Git', hint: 'changes, commit, push, tags, Actions', search: 'source control diff', keys: keyText('git'), run: () => showView('git') },
+    { kind: 'panel', label: 'Files', hint: 'the files of this repo', search: 'explorer tree browse', keys: keyText('files'), run: () => showView('files') },
+    { kind: 'file', label: 'Open a file', hint: 'by name, in this repo', search: 'go to file quick open', keys: keyText('openFile'), run: () => openPicker('files') },
+    { kind: 'file', label: 'Search in files', hint: 'text inside the files of this repo', search: 'grep find', keys: keyText('searchFiles'), run: () => openPicker('grep') },
     { kind: 'git', label: 'Commit', hint: 'with the message of the Git panel', run: () => { showView('git'); setTimeout(() => $('git-msg').focus(), 50); } },
     { kind: 'git', label: 'Push', run: () => gitFromPalette(() => gitSync('push')) },
     { kind: 'git', label: 'Pull', run: () => gitFromPalette(() => gitSync('pull')) },
@@ -2887,20 +2977,25 @@ function paletteSource() {
     { kind: 'view', label: 'Smaller text', keys: keyText('zoomOut'), run: () => zoomText(-1) },
     { kind: 'app', label: 'Keyboard shortcuts', hint: 'every key of the app', search: 'keys keybindings help hotkeys', keys: keyText('keys'), run: () => openKeys() },
     { kind: 'app', label: 'Settings', hint: 'project folders, servers, launchers, look', keys: keyText('config'), run: () => openSettings() },
+    { kind: 'app', label: 'AI settings', hint: aiOn() ? 'your AI tools' : 'AI is off', search: 'claude opencode gemini codex cli', run: () => openSettings('ai') },
     { kind: 'app', label: 'Add a server', hint: 'Settings · Servers', search: 'vps ssh host', run: () => openSettings('servers', true) },
     { kind: 'app', label: 'Add a project folder', hint: 'Settings · Projects', search: 'root', run: () => openSettings('projects') },
     { kind: 'app', label: 'Open the config file', hint: boot.configPath, run: () => run('configFile') },
     { kind: 'app', label: 'Reload the config', run: () => reloadConfig() },
     { kind: 'app', label: 'Check for updates', hint: 'you have ' + boot.version, search: 'version upgrade release', run: () => checkUpdate(true) },
-    { kind: 'app', label: 'Copilot usage', hint: copilot && !copilot.unlimited ? `${Math.round(copilotUsed(copilot))}% used` : 'premium requests used', search: 'github billing quota premium requests', run: () => { if (!cfg.copilot) openSettings('general'); else refreshCopilot(true).then(() => { if (copilot) openCopilotCard(); }); } },
+  );
+  if (aiOn()) items.push(
+    { kind: 'app', label: 'Copilot usage', hint: copilot && !copilot.unlimited ? `${Math.round(copilotUsed(copilot))}% used` : 'premium requests used', search: 'github billing quota premium requests', run: () => { if (!copilotOn()) openSettings('ai'); else refreshCopilot(true).then(() => { if (copilot) openCopilotCard(); }); } },
     { kind: 'app', label: 'Open Copilot settings on GitHub', search: 'github billing usage', run: () => api.OpenURL(COPILOT_PAGE).catch(toast) },
   );
-  const first = (cfg.launchers || [])[0];
+  const tools = aiTools();
   for (const p of k.projects || []) {
+    const where = { profileId: pid, cwd: p.path };
     items.push({
       kind: 'project', label: p.name, hint: shortPath(p.path), search: p.root,
-      run: (alt) => (alt && first ? launch(first, { profileId: pid, cwd: p.path }) : openTab({ profileId: pid, cwd: p.path })),
-      alt: first ? first.name : '',
+      run: (alt) => (alt && tools[0] ? launch(tools[0], where) : openTab(where)),
+      alt: tools[0] ? tools[0].name : '',
+      tools: tools.map((l) => ({ name: l.name, title: `${l.command} in ${p.name}`, run: () => launch(l, where) })),
     });
   }
   for (const p of visiblePorts(k.ports) || []) {
@@ -2920,11 +3015,72 @@ async function gitFromPalette(go) {
   go();
 }
 
+// ───────────────────────── open a file, search in the files ─────────────────────────
+// The palette in another mode: the files of the pane's repo by name ("files"), or the
+// lines that have some text ("grep"). A pick opens it in the Files panel.
+let picker = null;
+let grepTimer = 0;
+async function openPicker(mode) {
+  if (picker && picker.mode === mode && !$('palette').hidden) { closePalette(); return; }
+  const p = cur();
+  if (!p || !p.cwd) { toast('This pane does not say which folder it is in.'); return; }
+  const pid = panelProfile();
+  let st;
+  try { st = await api.GitStatus(pid, p.cwd); } catch (err) { toast(err); return; }
+  if (!st.repo) { toast(`${shortPath(p.cwd)} is not in a git repo.`); return; }
+  if (!$('palette').hidden) closePalette();
+  picker = { mode, pid, root: st.root, files: null, matches: null, q: '' };
+  $('palette').hidden = false;
+  $('palette-input').value = '';
+  $('palette-input').placeholder = mode === 'files' ? `Open a file in ${baseName(st.root)}…` : `Search in the files of ${baseName(st.root)}…`;
+  paletteSel = 0;
+  renderPalette();
+  $('palette-input').focus();
+  if (mode === 'files') {
+    const was = picker;
+    api.GitFiles(pid, st.root).then((f) => { if (picker === was) { was.files = f; renderPalette(); } }).catch((err) => { if (picker === was) { was.files = []; toast(err); } });
+  }
+}
+function grepSoon() {
+  clearTimeout(grepTimer);
+  const pk = picker;
+  const q = $('palette-input').value;
+  if (!q.trim()) { pk.matches = null; renderPalette(); return; }
+  grepTimer = setTimeout(async () => {
+    let ms;
+    try { ms = await api.GitGrep(pk.pid, pk.root, q); } catch (err) { ms = []; toast(err); }
+    if (picker !== pk || $('palette-input').value !== q) return;
+    pk.matches = ms;
+    pk.q = q;
+    paletteSel = 0;
+    renderPalette();
+  }, 250);
+}
+function pickerSource() {
+  const pk = picker;
+  const go = (path, line) => () => openInFiles(pk.root, path, line);
+  if (pk.mode === 'files') {
+    return (pk.files || []).map((path) => {
+      const name = baseName(path);
+      return { kind: 'file', label: name, hint: path.length > name.length ? path.slice(0, -name.length - 1) : '', search: path, run: go(path) };
+    });
+  }
+  return (pk.matches || []).map((m) => ({ kind: `${baseName(m.path)}:${m.line}`, label: m.text, hint: m.path, run: go(m.path, m.line) }));
+}
+async function openInFiles(root, path, line) {
+  if (!gitView()) showView('files');
+  for (let i = 0; i < 40 && !(gitRoot() === root && !git.busy); i++) {
+    if (git.busy) await new Promise((res) => setTimeout(res, 50)); else await refreshGit(true);
+  }
+  if (gitRoot() !== root) { toast('Could not open the repo.'); return; }
+  openRepoFile(path, line);
+}
+
 function renderPalette() {
   if ($('palette').hidden) return;
   const words = $('palette-input').value.toLowerCase().split(/\s+/).filter(Boolean);
-  const all = paletteSource();
-  paletteItems = !words.length ? all : all
+  const all = picker ? pickerSource() : paletteSource();
+  paletteItems = !words.length || (picker && picker.mode === 'grep') ? all : all
     .map((it) => {
       const label = it.label.toLowerCase();
       const hay = `${it.kind} ${label} ${(it.hint || '').toLowerCase()} ${(it.search || '').toLowerCase()}`;
@@ -2938,10 +3094,14 @@ function renderPalette() {
     .filter(Boolean)
     .sort((a, b) => a.score - b.score)
     .map((x) => x.it);
+  if (picker) paletteItems = paletteItems.slice(0, 200);
   paletteSel = Math.min(paletteSel, Math.max(0, paletteItems.length - 1));
   const list = $('palette-list');
+  $('palette').classList.toggle('picker', !!picker);
   if (!paletteItems.length) {
-    list.replaceChildren(el('li', { class: 'none', text: 'nothing matches' }));
+    const none = !picker ? 'nothing matches' : picker.mode === 'files' ? (picker.files ? 'no file matches' : 'looking…')
+      : !$('palette-input').value.trim() ? 'type to search inside the files' : picker.matches && picker.q === $('palette-input').value ? 'nothing found' : 'looking…';
+    list.replaceChildren(el('li', { class: 'none', text: none }));
   } else {
     list.replaceChildren(...paletteItems.map((it, i) => el('li', {
       class: i === paletteSel ? 'sel' : '', role: 'option', 'aria-selected': String(i === paletteSel),
@@ -2951,6 +3111,10 @@ function renderPalette() {
     el('span', { class: 'kind', text: it.kind }),
     el('span', { class: 'label', text: it.label }),
     el('span', { class: 'hint', text: it.hint || '' }),
+    it.tools && it.tools.length ? el('span', { class: 'tools' }, ...it.tools.slice(0, 9).map((t, n) => el('button', {
+      type: 'button', class: 'act', text: t.name, title: `${t.title} · ${isMac ? '⌥' : 'Alt+'}${n + 1}`, tabindex: '-1',
+      onclick: (ev) => { ev.stopPropagation(); closePalette(); t.run(); },
+    }))) : null,
     el('span', { class: 'keys', text: it.keys || '' }))));
   }
   markPalette();
@@ -2964,7 +3128,10 @@ function markPalette() {
     if (on) rows[i].scrollIntoView({ block: 'nearest' });
   }
   const it = paletteItems[paletteSel];
-  $('palette-foot').textContent = it && it.alt ? `Enter: open in a new tab · Shift+Enter: open with ${it.alt}` : 'Enter: run · Esc: close';
+  $('palette-foot').textContent = picker ? (picker.mode === 'grep' && picker.matches && picker.matches.length >= 300 ? 'Showing the first 300 lines · ' : '') + 'Enter: open · Esc: close'
+    : it && it.alt
+    ? `Enter: open in a new tab · Shift+Enter: open with ${it.alt}` + (it.tools.length > 1 ? ` · ${isMac ? '⌥' : 'Alt+'}1–${Math.min(9, it.tools.length)}: open with that AI tool` : '')
+    : 'Enter: run · Esc: close';
 }
 function pick(i, alt) {
   const it = paletteItems[i];
@@ -2973,7 +3140,7 @@ function pick(i, alt) {
   it.run(alt);
 }
 function togglePalette() {
-  if (!$('palette').hidden) { closePalette(); return; }
+  if (!$('palette').hidden) { const was = picker; closePalette(); if (!was) return; }
   $('palette').hidden = false;
   $('palette-input').value = '';
   paletteSel = 0;
@@ -2986,14 +3153,22 @@ function togglePalette() {
 }
 function closePalette() {
   $('palette').hidden = true;
+  picker = null;
+  clearTimeout(grepTimer);
+  $('palette-input').placeholder = 'Run, open, connect…';
   if (cur()) cur().term.focus();
 }
-$('palette-input').addEventListener('input', () => { paletteSel = 0; renderPalette(); });
+$('palette-input').addEventListener('input', () => { paletteSel = 0; if (picker && picker.mode === 'grep') grepSoon(); renderPalette(); });
 $('palette-input').addEventListener('keydown', (ev) => {
   const n = paletteItems.length;
   if (ev.key === 'ArrowDown' || (ev.ctrlKey && ev.key === 'n')) { ev.preventDefault(); if (n) { paletteSel = (paletteSel + 1) % n; markPalette(); } }
   else if (ev.key === 'ArrowUp' || (ev.ctrlKey && ev.key === 'p' && !ev.shiftKey)) { ev.preventDefault(); if (n) { paletteSel = (paletteSel - 1 + n) % n; markPalette(); } }
   else if (ev.key === 'Enter') { ev.preventDefault(); pick(paletteSel, ev.shiftKey); }
+  else if (ev.altKey && /^Digit[1-9]$/.test(ev.code)) {       // Alt+n: open the project with AI tool n
+    const it = paletteItems[paletteSel];
+    const t = it && it.tools && it.tools[Number(ev.code.slice(5)) - 1];
+    if (t) { ev.preventDefault(); closePalette(); t.run(); }
+  }
 });
 $('palette').addEventListener('mousedown', (ev) => { if (ev.target === $('palette')) closePalette(); });
 
@@ -3023,7 +3198,7 @@ async function reloadConfig() {
 // shell of the pane you are in sees them (a WSL tab: /home/…, ~ for home).
 
 const SECTIONS = [
-  ['general', 'General'], ['projects', 'Projects'], ['servers', 'Servers'], ['launchers', 'Launchers'], ['ports', 'Ports'], ['git', 'Git'],
+  ['general', 'General'], ['projects', 'Projects'], ['servers', 'Servers'], ['launchers', 'Launchers'], ['ai', 'AI'], ['ports', 'Ports'], ['git', 'Git'],
 ];
 let draft = null;
 let section = 'general';
@@ -3065,7 +3240,7 @@ function renderSettings(focusLast) {
     onclick: () => { section = id; renderSettings(); },
   })));
   const body = $('settings-body');
-  body.replaceChildren(...{ general: sGeneral, projects: sProjects, servers: sServers, launchers: sLaunchers, ports: sPorts, git: sGit }[section]());
+  body.replaceChildren(...{ general: sGeneral, projects: sProjects, servers: sServers, launchers: sLaunchers, ai: sAI, ports: sPorts, git: sGit }[section]());
   if (focusLast) {
     const inputs = body.querySelectorAll('.s-list input[type="text"]');
     const target = section === 'servers' ? body.querySelector('.s-list .s-card:last-child input') : inputs[inputs.length - 1];
@@ -3090,8 +3265,6 @@ function sGeneral() {
       el('span', { class: 'help', text: 'Each tab with its panes, in the same folders, showing what they showed. Launcher programs and ssh start again; other commands wait at the prompt for Enter.' })),
     el('span'), check('Copy on select', d.copyOnSelect, (v) => { d.copyOnSelect = v; }),
     el('span'), check('Blinking cursor', d.cursorBlink, (v) => { d.cursorBlink = v; }),
-    el('span'), el('div', { class: 's-field' }, check('Show Copilot usage in the top bar', d.copilot, (v) => { d.copilot = v; }),
-      el('span', { class: 'help', text: 'How much of your GitHub Copilot premium requests is left. Needs the GitHub CLI (gh), logged in with gh auth login.' })),
   )];
 }
 
@@ -3232,11 +3405,49 @@ function sLaunchers() {
     moveBtn(false, i === n - 1, () => { d.launchers.splice(i + 1, 0, d.launchers.splice(i, 1)[0]); renderSettings(); }),
     removeBtn('Remove', () => { d.launchers.splice(i, 1); renderSettings(); })));
   return [
-    el('p', { class: 's-intro', text: 'Programs that open in a new tab, in the folder you are in. The first three are buttons in the bar; all are in the palette.' }),
+    el('p', { class: 's-intro' }, 'Programs that open in a new tab, in the folder you are in. With your AI tools, the first three are buttons in the bar; all are in the palette. AI command-line tools go in ',
+      el('button', { type: 'button', class: 'link', text: 'AI', onclick: () => { section = 'ai'; renderSettings(); } }), '.'),
     el('div', { class: 's-list' }, ...(rows.length ? rows : [el('div', { class: 's-empty', text: 'No launchers.' })])),
     el('div', { class: 's-actions' }, el('button', { type: 'button', class: 'btn', text: 'Add a launcher', onclick: () => {
       d.launchers.push({ name: '', command: '' }); renderSettings(true);
     } })),
+  ];
+}
+
+// Known AI command-line tools, to add with one click.
+const AI_PRESETS = [
+  ['Claude', 'claude'], ['opencode', 'opencode'], ['Gemini', 'gemini'], ['Codex', 'codex'], ['Copilot', 'copilot'],
+  ['Aider', 'aider'], ['Cursor', 'cursor-agent'], ['Qwen', 'qwen'], ['Crush', 'crush'], ['Amp', 'amp'],
+];
+
+function sAI() {
+  const a = draft.ai;
+  const n = a.tools.length;
+  const rows = a.tools.map((l, i) => el('div', { class: 's-item' },
+    input(l.name, (v) => { l.name = v; }, { placeholder: 'Name', 'aria-label': 'Name', style: 'flex: 0 0 140px' }),
+    input(l.command, (v) => { l.command = v; }, { class: 'mono', placeholder: 'Command: claude --model opus', 'aria-label': 'Command' }),
+    i === 0 ? el('span', { class: 'help', text: 'default' }) : null,
+    moveBtn(true, i === 0, () => { a.tools.splice(i - 1, 0, a.tools.splice(i, 1)[0]); renderSettings(); }),
+    moveBtn(false, i === n - 1, () => { a.tools.splice(i + 1, 0, a.tools.splice(i, 1)[0]); renderSettings(); }),
+    removeBtn('Remove', () => { a.tools.splice(i, 1); renderSettings(); })));
+  const missing = AI_PRESETS.filter(([, cmd]) => !a.tools.some((l) => progName(l.command || '') === cmd));
+  const rest = el('fieldset', { class: 's-ai', disabled: !a.enabled },
+    el('p', { class: 's-intro', text: 'The AI command-line tools you use. Each one opens in a new tab, in the folder you are in: from the bar, the palette and the Projects panel. In the palette, Shift+Enter on a project opens it with the first one.' }),
+    el('div', { class: 's-list' }, ...(rows.length ? rows : [el('div', { class: 's-empty', text: 'No AI tools.' })])),
+    el('div', { class: 's-actions' },
+      el('button', { type: 'button', class: 'btn', text: 'Add a tool', onclick: () => { a.tools.push({ name: '', command: '' }); renderSettings(true); } }),
+      ...missing.map(([name, cmd]) => el('button', {
+        type: 'button', class: 'btn small', text: '+ ' + name, title: `Add ${cmd}`,
+        onclick: () => { a.tools.push({ name, command: cmd }); renderSettings(); },
+      }))),
+    el('div', { class: 's-grid' },
+      el('span'), el('div', { class: 's-field' }, check('Show Copilot usage in the top bar', draft.copilot, (v) => { draft.copilot = v; }),
+        el('span', { class: 'help', text: 'How much of your GitHub Copilot premium requests is left. Needs the GitHub CLI (gh), logged in with gh auth login.' }))));
+  return [
+    el('div', { class: 's-grid' },
+      el('span'), el('div', { class: 's-field' }, check('Use AI tools', a.enabled, (v) => { a.enabled = v; renderSettings(); }),
+        el('span', { class: 'help', text: 'Off: no AI buttons, palette entries or Copilot badge anywhere in the app.' }))),
+    rest,
   ];
 }
 
@@ -3296,6 +3507,7 @@ function openSettings(to, addServer) {
   draft.projectRoots = draft.projectRoots || [];
   draft.servers = draft.servers || [];
   draft.launchers = draft.launchers || [];
+  draft.ai = { enabled: !!(cfg.ai && cfg.ai.enabled), tools: clone((cfg.ai && cfg.ai.tools) || []) };
   draft.hiddenPorts = draft.hiddenPorts || [];
   draft.git = Object.assign({}, cfg.git || {});
   section = to || section;
@@ -3393,11 +3605,12 @@ $('settings-version').addEventListener('click', () => checkUpdate(true));
 // The pill in the bar: how much of GitHub Copilot's premium requests is left this
 // month (gh api /copilot_internal/user). Every 10 minutes, and on focus at most once a minute.
 const COPILOT_PAGE = 'https://github.com/settings/copilot/features';
+function copilotOn() { return !!cfg.copilot && aiOn(); }
 let copilot = null, copilotAt = 0, copilotBusy = false, copilotTimer = 0;
 const fmtNum = (n) => Math.round(n).toLocaleString();
 
 async function refreshCopilot(force) {
-  if (!cfg.copilot || copilotBusy || (!force && Date.now() - copilotAt < 60000)) return;
+  if (!copilotOn() || copilotBusy || (!force && Date.now() - copilotAt < 60000)) return;
   copilotBusy = true;
   renderCopilot();
   try {
@@ -3412,7 +3625,7 @@ async function refreshCopilot(force) {
 }
 function restartCopilotTimer() {
   clearInterval(copilotTimer);
-  if (!cfg.copilot) { copilot = null; renderCopilot(); return; }
+  if (!copilotOn()) { copilot = null; renderCopilot(); return; }
   copilotTimer = setInterval(() => refreshCopilot(true), 10 * 60000);
   refreshCopilot(false);
 }
@@ -3443,7 +3656,7 @@ function copilotDetails() {
 }
 function renderCopilot() {
   const b = $('copilot-btn');
-  b.hidden = !cfg.copilot || !copilot;
+  b.hidden = !copilotOn() || !copilot;
   b.classList.toggle('busy', copilotBusy);
   if (b.hidden) return;
   const used = copilotUsed(copilot);
@@ -3584,7 +3797,7 @@ async function autorun(script) {
     const p = cur();
     if (name === 'sleep') await pause(Number(arg));
     else if (name === 'type') { if (p && p.id) api.Write(p.id, arg.replace(/\\r/g, '\r').replace(/\\x03/g, '\x03')); }
-    else if (name === 'launch') launch(cfg.launchers[Number(arg)]);
+    else if (name === 'launch') launch(allLaunchers()[Number(arg)]);
     else if (name === 'project') openTab({ cwd: ((known(panelProfile()).projects || []).find((x) => x.name === arg) || {}).path });
     else if (name === 'profile') openTab({ profileId: arg });
     else if (name === 'palette') { togglePalette(); $('palette-input').value = arg; renderPalette(); }

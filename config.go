@@ -43,8 +43,25 @@ type Config struct {
 	RestoreTabs bool        `json:"restoreTabs"`
 	Git         GitSettings `json:"git"`
 	// Copilot shows in the top bar how much of GitHub Copilot's premium requests is
-	// left (needs gh, logged in).
-	Copilot bool `json:"copilot"`
+	// left (needs gh, logged in). Only while AI is on.
+	Copilot bool       `json:"copilot"`
+	AI      AISettings `json:"ai"`
+}
+
+// AISettings are the AI command-line tools (Claude, opencode, Gemini…). With Enabled
+// off, every AI button, palette entry and the Copilot badge are hidden.
+type AISettings struct {
+	Enabled bool `json:"enabled"`
+	// Tools open in a new tab like launchers; the first one is the default (Shift+Enter
+	// on a project in the palette).
+	Tools []Launcher `json:"tools"`
+}
+
+// aiCommands are the programs that count as AI tools when an old config.json (one
+// without "ai") is moved over: those launchers become AI tools.
+var aiCommands = map[string]bool{
+	"claude": true, "opencode": true, "gemini": true, "codex": true, "copilot": true,
+	"aider": true, "cursor-agent": true, "qwen": true, "crush": true, "amp": true, "goose": true,
 }
 
 // GitSettings are the Git panel's options.
@@ -90,16 +107,20 @@ func defaultConfig() Config {
 		CursorBlink:  false,
 		CopyOnSelect: false,
 		LoadUserRc:   true,
-		Launchers: []Launcher{
-			{Name: "Claude", Command: "claude"},
-			{Name: "opencode", Command: "opencode"},
-		},
+		Launchers:    []Launcher{},
 		ProjectRoots: []string{},
 		Panel:        "",
 		Servers:      []Server{},
 		HiddenPorts:  []string{},
 		RestoreTabs:  true,
 		Copilot:      true,
+		AI: AISettings{
+			Enabled: true,
+			Tools: []Launcher{
+				{Name: "Claude", Command: "claude"},
+				{Name: "opencode", Command: "opencode"},
+			},
+		},
 		Git: GitSettings{
 			View: "side", DiffStyle: "split", Refresh: 5, SmartCommit: true,
 			ConfirmPush: true, GitHub: true, WordWrap: false, FocusChanges: true, PanelWidth: 520,
@@ -138,7 +159,31 @@ func loadConfig() (Config, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return defaultConfig(), err
 	}
+	var keys map[string]json.RawMessage
+	if json.Unmarshal(data, &keys) == nil && keys["ai"] == nil {
+		cfg = moveAILaunchers(cfg)
+	}
 	return normalize(cfg), nil
+}
+
+// moveAILaunchers turns the AI launchers of a config from before the AI settings into
+// AI tools; the other launchers stay.
+func moveAILaunchers(cfg Config) Config {
+	tools, rest := []Launcher{}, []Launcher{}
+	for _, l := range cfg.Launchers {
+		prog := strings.Fields(l.Command + " x")[0]
+		prog = strings.TrimSuffix(strings.ToLower(prog[strings.LastIndexAny(prog, `/\`)+1:]), ".exe")
+		if aiCommands[prog] {
+			tools = append(tools, l)
+		} else {
+			rest = append(rest, l)
+		}
+	}
+	if len(tools) > 0 {
+		cfg.AI.Tools = tools
+	}
+	cfg.Launchers = rest
+	return cfg
 }
 
 // normalize fixes what is out of range and drops empty entries.
@@ -187,18 +232,8 @@ func normalize(cfg Config) Config {
 	}
 	cfg.ProjectRoots = uniqueTrimmed(cfg.ProjectRoots)
 	cfg.HiddenPorts = uniqueTrimmed(cfg.HiddenPorts)
-	launchers := []Launcher{}
-	for _, l := range cfg.Launchers {
-		l.Name, l.Command = strings.TrimSpace(l.Name), strings.TrimSpace(l.Command)
-		if l.Command == "" {
-			continue
-		}
-		if l.Name == "" {
-			l.Name = l.Command
-		}
-		launchers = append(launchers, l)
-	}
-	cfg.Launchers = launchers
+	cfg.Launchers = cleanLaunchers(cfg.Launchers)
+	cfg.AI.Tools = cleanLaunchers(cfg.AI.Tools)
 	servers := []Server{}
 	for _, s := range cfg.Servers {
 		s.Name, s.HostName = strings.TrimSpace(s.Name), strings.TrimSpace(s.HostName)
@@ -213,6 +248,22 @@ func normalize(cfg Config) Config {
 	}
 	cfg.Servers = servers
 	return cfg
+}
+
+// cleanLaunchers drops the ones without a command and names the ones without a name.
+func cleanLaunchers(list []Launcher) []Launcher {
+	res := []Launcher{}
+	for _, l := range list {
+		l.Name, l.Command = strings.TrimSpace(l.Name), strings.TrimSpace(l.Command)
+		if l.Command == "" {
+			continue
+		}
+		if l.Name == "" {
+			l.Name = l.Command
+		}
+		res = append(res, l)
+	}
+	return res
 }
 
 // uniqueTrimmed drops empty and repeated entries.
