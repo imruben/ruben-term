@@ -599,6 +599,7 @@ function openTab(opts) {
       q.restore = null;
       startPane(q, Object.assign({ cwd: q.cwd, screen: r.screen, savedAt: r.savedAt }, restartPlan(r.running, q.profileId)));
     }
+    if (tab === activeTab) focusPane(tab.focused);   // its terminal exists only now
     return tab;
   }
   const p = makePane(tab, { profileId, cwd: opts.cwd, label: opts.label });
@@ -606,6 +607,7 @@ function openTab(opts) {
   tab.focused = p;
   activate(tab);
   startPane(p, opts);
+  if (tab === activeTab) focusPane(p);   // its terminal exists only now
   return tab;
 }
 
