@@ -36,6 +36,9 @@ type Config struct {
 	// Servers are SSH hosts added in Settings, shown in the SSH panel before the hosts
 	// of ~/.ssh/config.
 	Servers []Server `json:"servers"`
+	// HiddenPorts are left out of the Ports panel: each one a port number, a program
+	// name, or a folder (anything with a / in it: the programs that run in it).
+	HiddenPorts []string `json:"hiddenPorts"`
 	// RestoreTabs opens the tabs and panes of the last run, each in its folder.
 	RestoreTabs bool `json:"restoreTabs"`
 }
@@ -67,6 +70,7 @@ func defaultConfig() Config {
 		ProjectRoots: []string{},
 		Panel:        "",
 		Servers:      []Server{},
+		HiddenPorts:  []string{},
 		RestoreTabs:  true,
 	}
 }
@@ -133,16 +137,8 @@ func normalize(cfg Config) Config {
 	if cfg.Colors == nil {
 		cfg.Colors = map[string]string{}
 	}
-	roots := []string{}
-	seen := map[string]bool{}
-	for _, r := range cfg.ProjectRoots {
-		r = strings.TrimSpace(r)
-		if r != "" && !seen[r] {
-			seen[r] = true
-			roots = append(roots, r)
-		}
-	}
-	cfg.ProjectRoots = roots
+	cfg.ProjectRoots = uniqueTrimmed(cfg.ProjectRoots)
+	cfg.HiddenPorts = uniqueTrimmed(cfg.HiddenPorts)
 	launchers := []Launcher{}
 	for _, l := range cfg.Launchers {
 		l.Name, l.Command = strings.TrimSpace(l.Name), strings.TrimSpace(l.Command)
@@ -169,6 +165,20 @@ func normalize(cfg Config) Config {
 	}
 	cfg.Servers = servers
 	return cfg
+}
+
+// uniqueTrimmed drops empty and repeated entries.
+func uniqueTrimmed(list []string) []string {
+	res := []string{}
+	seen := map[string]bool{}
+	for _, s := range list {
+		s = strings.TrimSpace(s)
+		if s != "" && !seen[s] {
+			seen[s] = true
+			res = append(res, s)
+		}
+	}
+	return res
 }
 
 // saveConfig writes config.json (what Settings changed).

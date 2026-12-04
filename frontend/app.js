@@ -1123,19 +1123,57 @@ function fillRows(listId, countId, items, emptyText, build) {
 }
 
 const armed = new Set();   // "pid:port" of the stop buttons waiting for the second click
+let hiding = '';           // "pid:port" of the row asking what to hide
 
-function renderPorts() {
+// A rule of Settings → Ports: a port number, a program (or container) name, or a
+// folder: anything with a / hides the programs whose folder has it in its path.
+function portRule(rule, p) {
+  if (/^\d+$/.test(rule)) return Number(rule) === p.port;
+  if (rule.includes('/')) return !!p.cwd && p.cwd.includes(rule);
+  const r = rule.toLowerCase();
+  return (p.process || '').toLowerCase() === r || (p.docker || '').toLowerCase() === r;
+}
+const portHidden = (p, rules = cfg.hiddenPorts || []) => rules.some((r) => portRule(r, p));
+const visiblePorts = (list) => list && list.filter((p) => !portHidden(p));
+// The folder to hide: a tool's own hidden folder (~/.vscode-server/bin/<build> gives
+// /.vscode-server/, so it still matches after an update), else the folder itself.
+const portFolder = (cwd) => { const m = cwd.match(/\/\.[^/]+\//); return m ? m[0] : cwd; };
+
+function hidePorts(rule) {
+  hiding = '';
+  cfg.hiddenPorts = [...(cfg.hiddenPorts || []).filter((r) => r !== rule), rule];
+  renderPorts(true);
+  api.SaveConfig(cfg).then((b) => { boot = b; cfg = b.config; renderPorts(); }).catch(toast);
+}
+
+function renderPorts(now) {
   if (view !== 'ports') return;
   const pid = panelProfile();
-  if (document.querySelector('#ports .act:hover, #ports .act:focus')) {
+  if (!now && document.querySelector('#ports .act:hover, #ports .act:focus')) {
     // do not move a button from under the pointer: draw a moment later
     if (!renderPorts.retry) renderPorts.retry = setTimeout(() => { renderPorts.retry = 0; renderPorts(); }, 1200);
     return;
   }
-  fillRows('ports', 'ports-count', known(pid).ports, 'nothing is listening', (p) => {
+  const all = known(pid).ports;
+  fillRows('ports', 'ports-count', visiblePorts(all), 'nothing is listening', (p) => {
     const who = p.docker ? p.docker : (p.process || 'other user');
     const sub = p.docker ? 'docker' : shortPath(p.cwd) === '~' ? '~' : p.project;
     const key = `${p.pid}:${p.port}`;
+    if (hiding === key) {
+      const name = p.docker || p.process;
+      const opt = (text, title, rule) => el('button', { class: 'act', text, title, onclick: () => hidePorts(rule) });
+      return el('li', { class: 'row hiding', 'data-k': key },
+        el('span', { class: 'ask', text: `Hide ${p.port}:` }),
+        el('div', { class: 'acts' },
+          opt('port', `Hide port ${p.port}, whatever listens on it`, String(p.port)),
+          name ? opt(name, `Hide every port of ${name}`, name) : null,
+          p.cwd && p.cwd !== '/' && shortPath(p.cwd) !== '~' ? opt('folder', `Hide every port of the programs in\n${portFolder(p.cwd)}`, portFolder(p.cwd)) : null,
+          el('button', { class: 'act', text: '×', title: 'Cancel', 'aria-label': 'Cancel', onclick: () => { hiding = ''; renderPorts(true); } })));
+    }
+    const hide = el('button', {
+      class: 'act', text: 'hide', title: 'Hide from this list (Settings → Ports shows it again)',
+      onclick: () => { hiding = key; renderPorts(true); },
+    });
     const kill = el('button', {
       class: 'act danger' + (armed.has(key) ? ' armed' : ''), text: armed.has(key) ? 'sure?' : 'stop',
       title: p.pid ? `Stop ${who} (pid ${p.pid}) · Shift+click: kill -9` : 'Belongs to another user: stop it with sudo',
@@ -1161,9 +1199,15 @@ function renderPorts() {
       el('span', { class: 'port', text: String(p.port) }),
       el('span', { class: 'name' + (p.docker || p.process ? '' : ' unknown'), text: who }),
       sub ? el('span', { class: 'sub', text: sub }) : null),
-      el('div', { class: 'acts' }, kill),
+      el('div', { class: 'acts' }, hide, kill),
     );
   });
+  const hidden = all ? all.length - visiblePorts(all).length : 0;
+  if (hidden) {
+    $('ports').append(el('li', { class: 'empty hidden-note' },
+      `${hidden === 1 ? 'One port is' : hidden + ' ports are'} hidden · `,
+      el('button', { class: 'link', text: 'show in Settings', onclick: () => openSettings('ports') })));
+  }
 }
 
 function renderSSH() {
@@ -1438,7 +1482,7 @@ function paletteSource() {
       alt: first ? first.name : '',
     });
   }
-  for (const p of k.ports || []) {
+  for (const p of visiblePorts(k.ports) || []) {
     items.push({
       kind: 'port', label: `localhost:${p.port}`, hint: [p.docker || p.process, p.docker ? 'docker' : p.project].filter(Boolean).join(' · '),
       run: () => api.OpenURL(`http://localhost:${p.port}`).catch(toast),
@@ -1547,7 +1591,7 @@ async function reloadConfig() {
 // shell of the pane you are in sees them (a WSL tab: /home/…, ~ for home).
 
 const SECTIONS = [
-  ['general', 'General'], ['projects', 'Projects'], ['servers', 'Servers'], ['launchers', 'Launchers'],
+  ['general', 'General'], ['projects', 'Projects'], ['servers', 'Servers'], ['launchers', 'Launchers'], ['ports', 'Ports'],
 ];
 let draft = null;
 let section = 'general';
@@ -1589,7 +1633,7 @@ function renderSettings(focusLast) {
     onclick: () => { section = id; renderSettings(); },
   })));
   const body = $('settings-body');
-  body.replaceChildren(...{ general: sGeneral, projects: sProjects, servers: sServers, launchers: sLaunchers }[section]());
+  body.replaceChildren(...{ general: sGeneral, projects: sProjects, servers: sServers, launchers: sLaunchers, ports: sPorts }[section]());
   if (focusLast) {
     const inputs = body.querySelectorAll('.s-list input[type="text"]');
     const target = section === 'servers' ? body.querySelector('.s-list .s-card:last-child input') : inputs[inputs.length - 1];
@@ -1762,6 +1806,31 @@ function sLaunchers() {
   ];
 }
 
+function sPorts() {
+  const d = draft;
+  const listening = known(panelProfile()).ports || [];
+  const rows = d.hiddenPorts.map((r, i) => {
+    const now = el('span', { class: 'help s-uses' });
+    const uses = () => {
+      const hit = r.trim() ? listening.filter((p) => portRule(r.trim(), p)) : [];
+      now.textContent = hit.length ? 'hiding ' + hit.map((p) => p.port).join(', ') : 'nothing listening now';
+    };
+    uses();
+    return el('div', { class: 's-item' },
+      input(r, (v) => { r = d.hiddenPorts[i] = v; uses(); }, { class: 'mono', placeholder: '24419, node or ~/.vscode-server/', 'aria-label': 'Hide rule' }),
+      now,
+      removeBtn('Show again', () => { d.hiddenPorts.splice(i, 1); renderSettings(); }));
+  });
+  return [
+    el('p', { class: 's-intro' }, 'Ports left out of the Ports panel and the palette. Each line is a port number, a program or container name, or a folder (with a ',
+      el('code', { text: '/' }), '): every program whose folder path has it, like ', el('code', { text: '/.vscode-server/' }), '. Remove a line to see its ports again.'),
+    el('div', { class: 's-list' }, ...(rows.length ? rows : [el('div', { class: 's-empty', text: 'Nothing hidden.' })])),
+    el('div', { class: 's-actions' }, el('button', { type: 'button', class: 'btn', text: 'Add a rule', onclick: () => {
+      d.hiddenPorts.push(''); renderSettings(true);
+    } })),
+  ];
+}
+
 function openSettings(to, addServer) {
   if (!$('palette').hidden) closePalette();
   closeMenu();
@@ -1769,6 +1838,7 @@ function openSettings(to, addServer) {
   draft.projectRoots = draft.projectRoots || [];
   draft.servers = draft.servers || [];
   draft.launchers = draft.launchers || [];
+  draft.hiddenPorts = draft.hiddenPorts || [];
   section = to || section;
   if (addServer) draft.servers.push({ name: '', hostName: '', user: '', port: '', identity: '' });
   $('settings').hidden = false;

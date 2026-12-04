@@ -226,6 +226,10 @@ main { flex: 1; min-height: 0; display: flex; }
 .act:hover { background: var(--line); color: var(--fg); }
 .act.danger:hover, .act.armed { background: var(--danger); color: #fff; }
 .act:disabled { opacity: .35; pointer-events: none; }
+.row.hiding .ask { flex: 1; min-width: 0; padding-left: 8px; color: var(--muted); white-space: nowrap; }
+.row.hiding .acts { display: flex; min-width: 0; overflow: hidden; }
+.hidden-note { padding-top: 8px; }
+.s-uses { flex: 0 0 150px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .empty { padding: 4px 14px 2px; color: var(--faint); }
 
 /* ── menus, command palette, toast ── */

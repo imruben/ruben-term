@@ -25,7 +25,9 @@ project, server, port, launcher or action.
 **Side panels:**
 - **Ports** lists every program listening on a port, which project it belongs to, and
   the Docker container behind it. Click a port to open it in the browser, or stop the
-  program.
+  program. Hide the ones you don't care about (like VS Code's helpers): by port, by
+  program or by folder. The panel says when some are hidden, and Settings → Ports
+  shows them again.
 - **SSH** lists your servers. Click one to connect in a new tab.
 - **Projects** lists the folders you work in, with git repos first. Click one to open a
   tab there, or start it straight away with a launcher.
