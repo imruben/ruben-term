@@ -27,6 +27,10 @@ unset _rt_d
 
 # ── completion ──────────────────────────────────────────────────
 autoload -Uz compinit add-zsh-hook vcs_info
+# Loaded now, so they keep working if your ~/.zshrc replaces $fpath (its own compinit
+# needs compdump, and tools set up with eval use add-zsh-hook).
+autoload -Uz +X add-zsh-hook compdump 2>/dev/null
+_rt_fpath=($fpath)
 () {
   setopt local_options extended_glob
   if [[ -n $ZDOTDIR/zcompdump(#qN.mh-24) ]]; then
@@ -42,6 +46,8 @@ zstyle ':completion:*:descriptions' format '%F{8}%d%f'
 
 # ── your own ~/.zshrc, minus terminal-setup ─────────────────────
 _rt_source_user "$RUBEN_TERM_USER_ZDOTDIR/.zshrc"
+fpath=($fpath ${_rt_fpath:|fpath})   # zsh's own functions back, if it dropped them
+unset _rt_fpath
 
 # ── git and GitHub shortcuts: gst, gl, gp, gco, gpr… (ghelp lists them) ──
 [[ -r $ZDOTDIR/git.zsh ]] && source $ZDOTDIR/git.zsh
