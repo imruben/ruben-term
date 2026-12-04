@@ -1389,6 +1389,7 @@ const git = {
   dirty: false,
   wide: false,         // the panel covers the terminals
   style: '',           // split | inline, for now (the setting is the default)
+  focus: null,         // only the changes (true) or the whole file, for now
   doing: '',           // a push, pull… that is running
   msgs: new Map(),     // repo → the commit message being written
   gh: new Map(),       // repo → GhInfo (or 'asking')
@@ -1633,6 +1634,8 @@ const ICON = {
   narrow: 'M6 3v3H3M10 3v3h3M6 13v-3H3M10 13v-3h3',
   save: 'M3 3h8l2 2v8H3zM5.5 3v3h4.5V3M5.5 13v-4h5v4',
   x: 'M4 4l8 8M12 4l-8 8',
+  fold: 'M5 2.5l3 3 3-3M5 13.5l3-3 3 3M2.5 8h11',
+  unfold: 'M5 5.5l3-3 3 3M5 10.5l3 3 3-3M2.5 8h11',
 };
 
 // The branch bar, the commit box and the lists.
@@ -2340,12 +2343,13 @@ function buildEditor(first) {
     C.EditorView.updateListener.of((u) => { if (u.docChanged) markDirty(); }),
   ] : [C.EditorState.readOnly.of(true), C.keymap.of(C.defaultKeymap)];
   const style = git.style || cfg.git.diffStyle;
+  const fold = (git.focus ?? cfg.git.focusChanges) ? { collapseUnchanged: { margin: 3, minSize: 4 } } : {};
   if (style === 'inline') {
     git.view = new C.EditorView({
       parent: host,
       state: C.EditorState.create({
         doc: d.modified,
-        extensions: [...common, ...edit, C.unifiedMergeView({ original: d.original, mergeControls: d.editable, highlightChanges: true, gutter: true, syntaxHighlightDeletions: true })],
+        extensions: [...common, ...edit, C.unifiedMergeView({ original: d.original, mergeControls: d.editable, highlightChanges: true, gutter: true, syntaxHighlightDeletions: true, ...fold })],
       }),
     });
     git.edit = git.view;
@@ -2357,6 +2361,7 @@ function buildEditor(first) {
       revertControls: d.editable ? 'a-to-b' : undefined,
       highlightChanges: true,
       gutter: true,
+      ...fold,
     });
     git.edit = git.view.b;
   }
@@ -2439,6 +2444,12 @@ function renderDiffHead() {
       if (git.dirty) { saveDiff(true).then(() => buildEditor(false)); } else if (git.diff) buildEditor(false);
       renderDiffHead();
     }),
+    gitTool((git.focus ?? cfg.git.focusChanges) ? ICON.unfold : ICON.fold,
+      (git.focus ?? cfg.git.focusChanges) ? 'Show the whole file' : 'Show only the changes', () => {
+        git.focus = !(git.focus ?? cfg.git.focusChanges);
+        if (git.dirty) { saveDiff(true).then(() => buildEditor(false)); } else if (git.diff) buildEditor(false);
+        renderDiffHead();
+      }),
   ];
   if (d && d.editable) tools.push(gitTool(ICON.save, `Save (${isMac ? '⌘S' : 'Ctrl+S'})`, () => saveDiff(), { disabled: !git.dirty }));
   if (o.staged) tools.push(gitTool(ICON.minus, 'Unstage this file', () => gitDo(() => api.GitUnstage(git.pid, gitRoot(), [f.path]))));
@@ -3093,6 +3104,8 @@ function sGit() {
         el('span', { class: 'help', text: 'Like VS Code: Commit stages every change first.' })),
       el('span'), check('Ask before push and sync', g.confirmPush, (v) => { g.confirmPush = v; }),
       el('span'), check('Wrap long lines in the diff', g.wordWrap, (v) => { g.wordWrap = v; }),
+      el('span'), el('div', { class: 's-field' }, check('Show only the changes in the diff', g.focusChanges, (v) => { g.focusChanges = v; }),
+        el('span', { class: 'help', text: 'Folds the lines that did not change; click a fold to open it. The button in the diff switches at any time.' })),
       el('span'), el('div', { class: 's-field' }, check('Show GitHub Actions and releases', g.github, (v) => { g.github = v; }),
         el('span', { class: 'help', text: 'Needs the GitHub CLI (gh), logged in with gh auth login.' })),
     ),

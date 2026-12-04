@@ -34,7 +34,8 @@ project, server, port, launcher or action.
 - **Git** shows what changed in the repo of the pane you're in, like VS Code's Source
   Control: staged changes and changes, with a side-by-side (or one-column) diff of each
   file. The current side of a diff can be edited: `Ctrl+S` saves it, and the arrow
-  between the two sides reverts a change. Stage, unstage and discard files, commit
+  between the two sides reverts a change. By default the diff shows only the changed parts with a few lines around them; click
+  a fold, or the button in the diff, to see the whole file (Settings → Git). Stage, unstage and discard files, commit
   (`Ctrl+Enter`), push, pull and fetch, switch or create branches, see the history, and
   create, edit, move, push or delete tags. With the GitHub CLI (`gh`, logged in with
   `gh auth login`) it also shows the GitHub Actions runs of the branch, with their jobs

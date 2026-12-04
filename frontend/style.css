@@ -485,6 +485,28 @@ kbd {
 #git-editor > .cm-editor, #git-editor > .cm-mergeView { height: 100%; }
 #git-editor .cm-mergeView { overflow-y: auto; }
 #git-editor .cm-mergeView .cm-editor { height: auto; }
+/* changes: clear green and red lines, brighter on the exact words, a bar in the gutter */
+#git-editor { --add-line: rgba(87, 200, 110, .16); --add-word: rgba(87, 200, 110, .42); --add-bar: #57c86e;
+  --del-line: rgba(240, 90, 100, .16); --del-word: rgba(240, 90, 100, .45); --del-bar: #f05a64; }
+:root[data-theme="light"] #git-editor { --add-line: rgba(40, 160, 70, .14); --add-word: rgba(40, 160, 70, .35); --add-bar: #2a9d4a;
+  --del-line: rgba(210, 50, 60, .12); --del-word: rgba(210, 50, 60, .32); --del-bar: #d0343e; }
+#git-editor .cm-changedLine, #git-editor .cm-insertedLine,
+#git-editor .cm-inlineChangedLine { background: var(--add-line) !important; }
+#git-editor .cm-merge-a .cm-changedLine, #git-editor .cm-deletedChunk,
+#git-editor .cm-deletedLine { background: var(--del-line) !important; }
+#git-editor .cm-changedText,
+#git-editor .cm-inlineChangedLine .cm-changedText { background: var(--add-word) !important; border-radius: 2px; text-decoration: none !important; }
+#git-editor .cm-merge-a .cm-changedText, #git-editor .cm-deletedChunk .cm-deletedText, #git-editor .cm-deletedChunk .cm-changedText,
+#git-editor .cm-deletedChunk del { background: var(--del-word) !important; border-radius: 2px; text-decoration: none !important; }
+#git-editor .cm-changeGutter { width: 4px; padding: 0; }
+#git-editor .cm-merge-b .cm-changedLineGutter, #git-editor .cm-changedLineGutter,
+#git-editor .cm-inlineChangedLineGutter { background: var(--add-bar) !important; }
+#git-editor .cm-merge-a .cm-changedLineGutter, #git-editor .cm-deletedLineGutter { background: var(--del-bar) !important; }
+#git-editor .cm-collapsedLines {
+  margin: 2px 0; padding: 3px 10px; color: var(--muted) !important; font: 11.5px var(--ui);
+  background: var(--surface) !important; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); cursor: pointer;
+}
+#git-editor .cm-collapsedLines:hover { color: var(--fg) !important; background: var(--hover) !important; }
 .cm-editor, .cm-editor * { user-select: text; -webkit-user-select: text; }
 .git-note { padding: 18px; color: var(--faint); }
 @media (max-width: 760px) {

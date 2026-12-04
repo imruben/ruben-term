@@ -64,6 +64,8 @@ type GitSettings struct {
 	// GitHub shows workflow runs and releases (needs the gh command).
 	GitHub   bool `json:"github"`
 	WordWrap bool `json:"wordWrap"`
+	// FocusChanges folds the unchanged parts of a file in the diff.
+	FocusChanges bool `json:"focusChanges"`
 	// PanelWidth is the width of the side panel while it shows Git.
 	PanelWidth int `json:"panelWidth"`
 }
@@ -100,7 +102,7 @@ func defaultConfig() Config {
 		Copilot:      true,
 		Git: GitSettings{
 			View: "side", DiffStyle: "split", Refresh: 5, SmartCommit: true,
-			ConfirmPush: true, GitHub: true, WordWrap: false, PanelWidth: 520,
+			ConfirmPush: true, GitHub: true, WordWrap: false, FocusChanges: true, PanelWidth: 520,
 		},
 	}
 }
