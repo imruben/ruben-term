@@ -49,9 +49,10 @@ project, server, port, launcher or action.
   needs a password, the panel offers to run the command in a terminal.
 
 **Copilot usage.** A small badge in the top bar shows how much of your GitHub Copilot
-premium requests is left this month (the same number as
-github.com/settings/copilot/features), e.g. `Copilot 84%`. Click it for the exact
-count, the reset date and a refresh. It updates every 10 minutes and needs the GitHub
+premium requests you've used this month, with a ring that fills up and changes color
+as you get near the limit (the same numbers as github.com/settings/copilot/features).
+Click it for the exact count, how many are left, when it resets and how many you can
+use per day until then. It updates every 10 minutes and needs the GitHub
 CLI (`gh`, logged in with `gh auth login`). Turn it off in Settings → General.
 
 **Picks up where you left off.** Close the app and reopen it to get the same tabs,

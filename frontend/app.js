@@ -1042,6 +1042,7 @@ function renderBar() {
 function closeMenu() { $('menu').hidden = true; $('menu').replaceChildren(); }
 function openMenu(anchor, items) {
   const menu = $('menu');
+  menu.classList.remove('card');
   menu.replaceChildren(...items.map((it) => el('button', {
     role: 'menuitem', text: it.label, onclick: () => { closeMenu(); it.run(); },
   })));
@@ -1071,6 +1072,7 @@ $('bar').addEventListener('dblclick', (ev) => {       // like a title bar
 $('tabs').addEventListener('wheel', (ev) => {
   if (ev.deltaY) { stepTab(ev.deltaY > 0 ? 1 : -1); ev.preventDefault(); }
 }, { passive: false });
+window.addEventListener('resize', () => { if (view === 'git') layoutGit(); });
 window.addEventListener('focus', () => { if (view === 'ports') refreshPorts(); gitSoon(); });
 window.addEventListener('resize', () => { if (view === 'git') layoutGit(); });
 
@@ -1390,6 +1392,7 @@ const git = {
   dirty: false,
   wide: false,         // the panel covers the terminals
   style: '',           // split | inline, for now (the setting is the default)
+  noFit: false,        // the panel was dragged while showing a diff: do not grow it
   focus: null,         // only the changes (true) or the whole file, for now
   noFit: false,        // the panel was dragged while showing a diff: do not grow it
   doing: '',           // a push, pull… that is running
@@ -1589,6 +1592,23 @@ setInterval(() => {
 }, 10000);
 
 // ── drawing ──
+
+// The side panel grows while it shows a diff, so its longest lines fit (up to 75% of
+// the window); the width you set or dragged is the least it gets.
+function diffWidth() {
+  const d = git.diff;
+  if (!d || d.binary || d.tooBig || cfg.git.wordWrap || git.noFit) return 0;
+  let cols = 0;
+  for (const text of [d.original || '', d.modified || '']) {
+    for (const line of text.split('\n')) cols = Math.max(cols, line.replace(/\t/g, '    ').length);
+  }
+  const ctx = diffWidth.ctx || (diffWidth.ctx = document.createElement('canvas').getContext('2d'));
+  ctx.font = `${Math.max(10, fontSize - 0.5)}px ${cfg.fontFamily}`;
+  const ch = ctx.measureText('0').width;
+  const sides = (git.style || cfg.git.diffStyle) === 'inline' ? 1 : 2;
+  const want = sides * (Math.min(cols, 200) * ch + 70) + 20;
+  return Math.round(Math.min(want, window.innerWidth * 0.75));
+}
 
 function layoutGit() {
 // The side panel grows while it shows a diff, so its longest lines fit (up to 75% of
@@ -2244,6 +2264,7 @@ $('panel-grip').addEventListener('pointerdown', (ev) => {
     grip.removeEventListener('pointerup', up);
     grip.removeEventListener('pointercancel', up);
     const w = panel.offsetWidth;
+    if (git.open) git.noFit = true;     // dragged by hand: keep that width from now on
     if (w === cfg.git.panelWidth) return;
     if (git.open) git.noFit = true;     // dragged by hand: keep that width from now on
     cfg.git.panelWidth = w;
@@ -2341,6 +2362,7 @@ function buildEditor(first) {
   host.replaceChildren();
   const d = git.diff;
   const f = git.open.file;
+  layoutGit();
   if (d.binary || d.tooBig) {
   layoutGit();
     host.append(el('div', { class: 'git-note', text: d.binary ? 'A binary file: there is no text to compare.' : 'This file is too big to show here.' }));
@@ -2736,7 +2758,7 @@ function paletteSource() {
     { kind: 'app', label: 'Open the config file', hint: boot.configPath, run: () => run('configFile') },
     { kind: 'app', label: 'Reload the config', run: () => reloadConfig() },
     { kind: 'app', label: 'Check for updates', hint: 'you have ' + boot.version, search: 'version upgrade release', run: () => checkUpdate(true) },
-    { kind: 'app', label: 'Copilot usage', hint: copilot && !copilot.unlimited ? copilotDetails()[0] : 'premium requests left', search: 'github billing quota premium requests', run: () => { if (!cfg.copilot) openSettings('general'); else refreshCopilot(true).then(() => { if (copilot) toast(copilotDetails().join('\n'), true); }); } },
+    { kind: 'app', label: 'Copilot usage', hint: copilot && !copilot.unlimited ? `${Math.round(copilotUsed(copilot))}% used` : 'premium requests used', search: 'github billing quota premium requests', run: () => { if (!cfg.copilot) openSettings('general'); else refreshCopilot(true).then(() => { if (copilot) openCopilotCard(); }); } },
     { kind: 'app', label: 'Open Copilot settings on GitHub', search: 'github billing usage', run: () => api.OpenURL(COPILOT_PAGE).catch(toast) },
   );
   const first = (cfg.launchers || [])[0];
@@ -3260,17 +3282,29 @@ function restartCopilotTimer() {
   copilotTimer = setInterval(() => refreshCopilot(true), 10 * 60000);
   refreshCopilot(false);
 }
+// used: the share of the month's premium requests already used, 0–100.
+const copilotUsed = (u) => (u.unlimited ? 0 : Math.min(100, Math.max(0, 100 - u.percentRemaining)));
+const copilotLevel = (used) => (used >= 90 ? 'out' : used >= 75 ? 'low' : 'ok');
+const copilotReset = (u) => (u.resetDate ? new Date(u.resetDate + 'T00:00:00') : null);
+const daysUntil = (d) => Math.max(0, Math.ceil((d - Date.now()) / 86400000));
+
+// ring draws a circle that fills up to used% (an SVG, numbers only).
+function ring(used, size, stroke) {
+  const r = (size - stroke) / 2, c = size / 2;
+  return `<svg class="ring" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" aria-hidden="true">` +
+    `<circle class="track" cx="${c}" cy="${c}" r="${r}" stroke-width="${stroke}"/>` +
+    `<circle class="fill" cx="${c}" cy="${c}" r="${r}" stroke-width="${stroke}" pathLength="100" stroke-dasharray="${used} 100" transform="rotate(-90 ${c} ${c})"/></svg>`;
+}
+
 function copilotDetails() {
   const u = copilot;
-  if (u.unlimited) return ['Copilot: unlimited premium requests'];
-  const used = Math.max(0, u.entitlement - u.remaining);
+  if (u.unlimited) return ['Unlimited premium requests'];
   const lines = [
-    `${fmtNum(used)} of ${fmtNum(u.entitlement)} premium requests used`,
-    `${fmtNum(u.remaining)} left (${u.percentRemaining.toFixed(1)}%)`,
+    `${fmtNum(u.entitlement - u.remaining)} of ${fmtNum(u.entitlement)} premium requests used (${copilotUsed(u).toFixed(1)}%)`,
+    `${fmtNum(u.remaining)} left`,
   ];
-  if (u.overageCount > 0) lines.push(`${fmtNum(u.overageCount)} over the limit`);
-  else if (u.remaining <= 0) lines.push(u.overagePermitted ? 'Over the limit: extra requests are allowed' : 'Limit reached');
-  if (u.resetDate) lines.push(`Resets on ${new Date(u.resetDate + 'T00:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}`);
+  const reset = copilotReset(u);
+  if (reset) lines.push(`Resets on ${reset.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}`);
   return lines;
 }
 function renderCopilot() {
@@ -3278,21 +3312,55 @@ function renderCopilot() {
   b.hidden = !cfg.copilot || !copilot;
   b.classList.toggle('busy', copilotBusy);
   if (b.hidden) return;
-  const pct = copilot.percentRemaining;
-  b.textContent = copilot.unlimited ? 'Copilot ∞' : `Copilot ${Math.floor(pct)}%`;
-  b.classList.toggle('low', !copilot.unlimited && pct < 25 && pct >= 10);
-  b.classList.toggle('out', !copilot.unlimited && pct < 10);
-  b.title = ['GitHub Copilot premium requests', ...copilotDetails(), '', 'Click for more'].join('\n');
-  b.setAttribute('aria-label', `Copilot: ${b.textContent.slice(8)} of premium requests left`);
+  const used = copilotUsed(copilot);
+  b.dataset.level = copilotLevel(used);
+  b.innerHTML = ring(used, 16, 3) + `<span>${copilot.unlimited ? '∞' : Math.round(used) + '% used'}</span>`;
+  b.title = ['GitHub Copilot', ...copilotDetails(), '', 'Click for more'].join('\n');
+  b.setAttribute('aria-label', copilot.unlimited ? 'Copilot: unlimited' : `Copilot: ${Math.round(used)}% of premium requests used`);
+}
+
+// The card that opens from the pill: the ring big, the numbers, and what is left per day.
+function openCopilotCard() {
+  const u = copilot, anchor = $('copilot-btn'), menu = $('menu');
+  if (!u) return;
+  const used = copilotUsed(u), reset = copilotReset(u);
+  const row = (k, v, cls) => el('div', { class: 'cc-row' + (cls ? ' ' + cls : '') }, el('span', { text: k }), el('b', { text: v }));
+  const big = el('div', { class: 'cc-ring' });
+  big.innerHTML = ring(used, 76, 8);
+  big.append(el('div', { class: 'cc-pct' }, el('b', { text: u.unlimited ? '∞' : Math.round(used) + '%' }), el('span', { text: u.unlimited ? 'unlimited' : 'used' })));
+  const rows = [];
+  if (!u.unlimited) {
+    rows.push(row('Used', `${fmtNum(u.entitlement - u.remaining)} / ${fmtNum(u.entitlement)}`));
+    rows.push(row('Left', fmtNum(u.remaining)));
+    if (reset) {
+      const days = daysUntil(reset);
+      rows.push(row('Resets', `${reset.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} · ${days === 1 ? 'in 1 day' : `in ${days} days`}`));
+      if (days > 0 && u.remaining > 0) rows.push(row('Per day', `≈ ${fmtNum(u.remaining / days)} to last`));
+    }
+    if (u.overageCount > 0) rows.push(row('Over the limit', fmtNum(u.overageCount), 'warn'));
+    else if (u.remaining <= 0) rows.push(row('Limit reached', u.overagePermitted ? 'extra allowed' : 'no extra', 'warn'));
+  }
+  const ago = Math.round((Date.now() - copilotAt) / 60000);
+  menu.replaceChildren(
+    el('div', { class: 'cc-head' }, el('b', { text: 'GitHub Copilot' }), u.plan ? el('span', { class: 'cc-plan', text: u.plan }) : null),
+    el('div', { class: 'cc-main' }, big, el('div', { class: 'cc-rows' }, ...rows)),
+    el('div', { class: 'cc-foot' },
+      el('span', { text: ago < 1 ? 'Updated just now' : `Updated ${ago} min ago` }),
+      el('button', { type: 'button', text: 'Refresh', onclick: () => refreshCopilot(true).then(() => { if (!menu.hidden && menu.classList.contains('card')) openCopilotCard(); }) }),
+      el('button', { type: 'button', text: 'Open on GitHub', onclick: () => { closeMenu(); api.OpenURL(COPILOT_PAGE).catch(toast); } })),
+  );
+  menu.classList.add('card');
+  menu.dataset.level = copilotLevel(used);
+  menu.hidden = false;
+  const r = anchor.getBoundingClientRect();
+  menu.style.top = `${r.bottom + 4}px`;
+  menu.style.left = `${Math.max(6, Math.min(r.right - menu.offsetWidth, window.innerWidth - menu.offsetWidth - 6))}px`;
+  menu.querySelector('button').focus();
 }
 $('copilot-btn').dataset.menu = '';
 $('copilot-btn').addEventListener('click', () => {
-  if (!copilot) return;
-  openMenu($('copilot-btn'), [
-    ...copilotDetails().map((label) => ({ label, run: () => {} })),
-    { label: 'Refresh', run: () => refreshCopilot(true) },
-    { label: 'Open Copilot settings on GitHub', run: () => api.OpenURL(COPILOT_PAGE).catch(toast) },
-  ]);
+  if (!$('menu').hidden && $('menu').classList.contains('card')) closeMenu();
+  else openCopilotCard();
 });
 window.addEventListener('focus', () => refreshCopilot(false));
 $('check-btn').addEventListener('click', () => checkUpdate(true));
