@@ -216,10 +216,9 @@ async function startPane(p, opts) {
   term.attachCustomKeyEventHandler((ev) => onTermKey(p, ev));
   term.onData((data) => {
     if (p.dead) { closePane(p); return; }
-    if (p.stuck) { restartShell(p); return; }
-    if (p.id) api.Write(p.id, data);
+    if (p.id) { p.sentInput = true; api.Write(p.id, data); }
   });
-  term.onBinary((data) => { if (p.id) api.WriteBinary(p.id, btoa(data)); });
+  term.onBinary((data) => { if (p.id) { p.sentInput = true; api.WriteBinary(p.id, btoa(data)); } });
   term.onResize(({ cols, rows }) => { if (p.id) api.Resize(p.id, cols, rows); });
   term.onTitleChange((title) => {
     // Windows shells call themselves by their full path: keep the program's name
@@ -271,13 +270,11 @@ async function startPane(p, opts) {
 
   fitPane(p);
   if (opts.screen) {               // what it showed when the app was closed
-    // (on Windows the console of this pane starts at the cursor instead of clearing
-    // the screen: NewSession's restored)
     term.write(opts.screen);
     term.write('\r\n\x1b[2m── restored · ' + new Date(opts.savedAt || Date.now()).toLocaleString() + ' ──\x1b[0m\r\n');
   }
   p.running = opts.run || '';
-  p.restored = !!opts.screen;
+  p.restored = !!opts.restored;
   p.plan = { cwd: opts.cwd || '', run: opts.run || '', typed: opts.typed || '' };   // to start it again
   await startShell(p, opts);
 }
@@ -286,32 +283,45 @@ async function startPane(p, opts) {
 // printed something: a stopped WSL asked for many shells at once can leave some of
 // them hanging, with nothing on screen and deaf to the keyboard.
 const startGates = new Map();
-function startTurn(profileId) {
-  const before = startGates.get(profileId) || Promise.resolve();
+async function startTurn(profileId) {
+  const before = startGates.get(profileId);
   let done;
   const mine = new Promise((r) => { done = r; });
-  startGates.set(profileId, before.then(() => mine));
-  setTimeout(done, 5000);         // a slow one does not hold the others for long
-  return { wait: before, done };
+  startGates.set(profileId, mine);
+  await before;
+  // Count from the start of this turn. Starting all timers at enqueue time
+  // released every waiting pane together during a slow WSL boot.
+  const timer = setTimeout(release, 10000);
+  function release() {
+    clearTimeout(timer);
+    if (startGates.get(profileId) === mine) startGates.delete(profileId);
+    done();
+  }
+  return release;
 }
 
 // Starts the shell of a pane whose terminal is already open.
 async function startShell(p, opts) {
   const term = p.term;
-  const turn = opts.screen ? startTurn(p.profileId) : null;
   term.write('\x1b[2mstarting ' + profile(p.profileId).name + '…\x1b[0m');
-  if (turn) await turn.wait;
-  if (p.gone) { if (turn) turn.done(); return; }
+  const release = p.restored ? await startTurn(p.profileId) : null;
+  if (p.gone) { release?.(); return; }
   p.born = Date.now();
   p.heard = false;
-  p.stuck = false;
-  p.firstOutput = turn ? turn.done : null;
+  p.sentInput = false;
+  p.release = release;
+  p.unacked = 0;
   try {
-    const id = await api.NewSession(p.profileId, opts.cwd || '', opts.run || '', opts.typed || '', !!opts.screen, term.cols, term.rows);
+    const id = await api.NewSession(p.profileId, opts.cwd || '', opts.run || '', opts.typed || '', term.cols, term.rows);
     if (p.gone) { api.CloseSession(id); early.delete(id); exited.delete(id); return; }   // closed while it was starting
     p.id = id;
     bySession.set(id, p);
     term.write('\x1b[2K\r');
+    // A fresh ConPTY clears the viewport. Move the saved lines just above it
+    // before delivering even the first buffered bytes from the new console.
+    if (p.restored && boot.platform === 'windows') {
+      term.write('\r\n'.repeat(term.rows - 1) + '\x1b[H');
+    }
     for (const chunk of early.get(id) || []) feed(p, chunk);
     early.delete(id);
     // It may have ended before we knew its id (a shell that fails right away, which
@@ -323,33 +333,60 @@ async function startShell(p, opts) {
     // starting): offer to start it again.
     setTimeout(() => {
       if (p.id !== id || p.heard || p.gone) return;
-      p.stuck = true;
-      term.write('\r\n\x1b[2m[the shell is not answering · press a key to start it again]\x1b[0m');
+      if (p.profileId.startsWith('wsl:') && canRetry(p)) {
+        p.retried = true;
+        restartShell(p);
+        return;
+      }
+      p.retryButton = el('button', { class: 'btn retry-shell', text: 'Shell not answering · Restart shell', onclick: () => {
+        if (p.id === id && !p.gone) { p.term.focus(); restartShell(p); }
+      } });
+      p.el.append(p.retryButton);
     }, 20000);
   } catch (err) {
     p.dead = true;
     term.write('\x1b[2K\r\x1b[31m' + String(err && err.message ? err.message : err).replace(/\n/g, '\r\n') +
       '\x1b[0m\r\n\x1b[2mpress a key to close\x1b[0m');
   } finally {
-    if (turn && !p.id) turn.done();
+    if (!p.id) release?.();
   }
 }
 
-// Ends a stuck shell and starts the pane's again.
+function canRetry(p) {
+  return p.restored && !p.retried && !p.plan.run && !p.sentInput;
+}
+
+// Recovery always opens a plain shell: a launcher may already have run.
 function restartShell(p) {
   const id = p.id;
-  p.stuck = false;
+  p.retryButton?.remove();
+  p.release?.();
   if (id) { bySession.delete(id); api.CloseSession(id); }
   p.id = null;
+  p.running = '';
   p.term.write('\r\n');
-  startShell(p, Object.assign({}, p.plan, { screen: true }));
+  startShell(p, { cwd: p.plan.cwd, typed: p.plan.typed });
+}
+
+function hasScreenText(term) {
+  const buf = term.buffer.active;
+  for (let i = 0; i < term.rows; i++) {
+    if (buf.getLine(buf.baseY + i)?.translateToString(true).trim()) return true;
+  }
+  return false;
 }
 
 function feed(p, bytes) {
-  p.heard = true;
-  if (p.firstOutput) { const f = p.firstOutput; p.firstOutput = null; f(); }
+  const id = p.id;
   p.dirty = true;
   p.term.write(bytes, () => {
+    if (p.gone || p.id !== id) return;
+    // ConPTY can send only mode switches and cursor controls before WSL starts.
+    if (!p.heard && (boot.platform !== 'windows' || hasScreenText(p.term))) {
+      p.heard = true;
+      p.release?.();
+      p.retryButton?.remove();
+    }
     p.unacked += bytes.length;
     if (p.unacked >= 65536 && p.id) {     // tell the Go side what has been drawn (flow control)
       api.Ack(p.id, p.unacked);
@@ -443,6 +480,7 @@ function closePane(p) {
   if (p.gone) return;
   const tab = p.tab;
   p.gone = true;
+  p.release?.();
   if (p.id) { bySession.delete(p.id); api.CloseSession(p.id); p.id = null; }
   resizes.unobserve(p.el);
   tab.panes.splice(tab.panes.indexOf(p), 1);
@@ -597,7 +635,7 @@ function openTab(opts) {
     for (const q of leaves) {
       const r = q.restore || {};
       q.restore = null;
-      startPane(q, Object.assign({ cwd: q.cwd, screen: r.screen, savedAt: r.savedAt }, restartPlan(r.running, q.profileId)));
+      startPane(q, Object.assign({ restored: true, cwd: q.cwd, screen: r.screen, savedAt: r.savedAt }, restartPlan(r.running, q.profileId)));
     }
     if (tab === activeTab) focusPane(tab.focused);   // its terminal exists only now
     return tab;
@@ -692,6 +730,7 @@ function closeTab(tab) {
   tabs.splice(i, 1);
   for (const p of tab.panes.splice(0)) {
     p.gone = true;
+    p.release?.();
     if (p.id) { bySession.delete(p.id); api.CloseSession(p.id); }
     resizes.unobserve(p.el);
     p.term.dispose();
@@ -817,14 +856,16 @@ rt.EventsOn('pty:exit', (id, code) => {
 });
 
 function sessionEnded(p, code) {
+  p.release?.();
+  p.retryButton?.remove();
   if (p.id) bySession.delete(p.id);
   p.id = null;
   const quick = Date.now() - p.born < 2500;
   // A restored pane whose shell ends as it starts (WSL can fail to start one when a
   // restore starts many at once): try once more before giving up on it.
-  if (quick && p.restored && !p.retried) {
+  if (quick && canRetry(p)) {
     p.retried = true;
-    startShell(p, Object.assign({}, p.plan, { screen: true }));   // screen: keep what is shown
+    startShell(p, p.plan);
     return;
   }
   // A shell that fails as it starts has something to say: keep it readable.
@@ -851,54 +892,248 @@ function paste(p) {
 
 // ───────────────────────── keys ─────────────────────────
 
-const ARROWS = { ArrowLeft: 'focusLeft', ArrowRight: 'focusRight', ArrowUp: 'focusUp', ArrowDown: 'focusDown' };
 const VIEWS = ['ports', 'ssh', 'projects', 'git', 'files'];
 // Git and Files share the Git panel: Files shows only the repo's files.
 const gitView = () => view === 'git' || view === 'files';
 
-// The app's own shortcuts. macOS uses ⌘; Windows and Linux use Ctrl+Shift, so that
-// Ctrl+C, Ctrl+R, Ctrl+W… keep going to the shell. Ctrl+Alt is only ours with the
-// arrows: with letters and digits it is AltGr, which types @, #, { … on many keyboards.
-// Shift+arrows are never ours: the shell uses them to select text.
-// The shortcuts window (KEYMAP, below) lists these keys: keep the two in step.
-function shortcut(ev) {
-  const k = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
-  const code = ev.code;
-  if (ev.ctrlKey && !ev.altKey && !ev.metaKey && k === 'Tab') return ev.shiftKey ? 'prev' : 'next';
+// Every configurable shortcut in the app. Defaults use ⌘ on macOS and Ctrl+Shift on
+// Windows/Linux, so Ctrl+C, Ctrl+R, Ctrl+W… keep going to the shell. Ctrl+Alt is only
+// used with arrows by default (with letters/digits it is AltGr on many keyboards).
+const SHORTCUTS = [
+  { action: 'openClaude',   group: 'Tools', label: 'Open Claude',             win: ['Ctrl+Shift+L'], mac: ['Meta+Shift+L'] },
+  { action: 'openOpencode', group: 'Tools', label: 'Open opencode',           win: ['Ctrl+Shift+K'], mac: ['Meta+Shift+K'] },
+  { action: 'openVSCode',   group: 'Tools', label: 'Open Visual Studio Code', win: ['Ctrl+Shift+S'], mac: ['Meta+Shift+S'] },
+
+  { action: 'new',  group: 'Tabs', label: 'New tab',      win: ['Ctrl+Shift+T'],                     mac: ['Meta+T'] },
+  { action: 'next', group: 'Tabs', label: 'Next tab',     win: ['Ctrl+Shift+ArrowRight', 'Ctrl+Tab'], mac: ['Meta+Shift+ArrowRight', 'Ctrl+Tab', 'Meta+Shift+]'] },
+  { action: 'prev', group: 'Tabs', label: 'Previous tab', win: ['Ctrl+Shift+ArrowLeft', 'Ctrl+Shift+Tab'], mac: ['Meta+Shift+ArrowLeft', 'Ctrl+Shift+Tab', 'Meta+Shift+['] },
+
+  { action: 'splitRight', group: 'Panes', label: 'Split right',             win: ['Ctrl+Shift+D'],        mac: ['Meta+D'] },
+  { action: 'splitDown',  group: 'Panes', label: 'Split down',              win: ['Ctrl+Shift+E'],        mac: ['Meta+Shift+D'] },
+  { action: 'focusLeft',  group: 'Panes', label: 'Focus pane to the left',  win: ['Ctrl+Alt+ArrowLeft'],  mac: ['Meta+Alt+ArrowLeft'] },
+  { action: 'focusRight', group: 'Panes', label: 'Focus pane to the right', win: ['Ctrl+Alt+ArrowRight'], mac: ['Meta+Alt+ArrowRight'] },
+  { action: 'focusUp',    group: 'Panes', label: 'Focus pane above',        win: ['Ctrl+Alt+ArrowUp'],    mac: ['Meta+Alt+ArrowUp'] },
+  { action: 'focusDown',  group: 'Panes', label: 'Focus pane below',        win: ['Ctrl+Alt+ArrowDown'],  mac: ['Meta+Alt+ArrowDown'] },
+  { action: 'paneLeft',   group: 'Panes', label: 'Previous pane',           win: [],                      mac: ['Meta+['] },
+  { action: 'paneRight',  group: 'Panes', label: 'Next pane',               win: [],                      mac: ['Meta+]'] },
+  { action: 'zoom',       group: 'Panes', label: 'Maximise pane, and back', win: ['Ctrl+Shift+Enter'],    mac: ['Meta+Shift+Enter'] },
+  { action: 'close',      group: 'Panes', label: 'Close pane',              win: ['Ctrl+Shift+W'],        mac: ['Meta+W'] },
+
+  { action: 'ports',    group: 'Side panels', label: 'Ports',                      win: ['Ctrl+Shift+1'],                 mac: ['Ctrl+1'] },
+  { action: 'ssh',      group: 'Side panels', label: 'SSH',                        win: ['Ctrl+Shift+2'],                 mac: ['Ctrl+2'] },
+  { action: 'projects', group: 'Side panels', label: 'Projects',                   win: ['Ctrl+Shift+3'],                 mac: ['Ctrl+3'] },
+  { action: 'git',      group: 'Side panels', label: 'Git',                        win: ['Ctrl+Shift+G', 'Ctrl+Shift+4'], mac: ['Meta+Shift+G', 'Ctrl+4'] },
+  { action: 'files',    group: 'Side panels', label: 'Files',                      win: ['Ctrl+Shift+5'],                 mac: ['Ctrl+5'] },
+  { action: 'panel',    group: 'Side panels', label: 'Show / hide the last panel', win: ['Ctrl+Shift+B'],                 mac: ['Meta+B'] },
+
+  { action: 'openFile',    group: 'Files', label: 'Open a file by name',     win: ['Ctrl+Shift+O'], mac: ['Meta+O'] },
+  { action: 'searchFiles', group: 'Files', label: 'Search inside the files', win: ['Ctrl+Shift+H'], mac: ['Meta+Shift+F'] },
+
+  { action: 'find',      group: 'Terminal', label: 'Find',             win: ['Ctrl+Shift+F'], mac: ['Meta+F'] },
+  { action: 'copy',      group: 'Terminal', label: 'Copy',             win: ['Ctrl+Shift+C'], mac: ['Meta+C'] },
+  { action: 'paste',     group: 'Terminal', label: 'Paste',            win: ['Ctrl+Shift+V'], mac: ['Meta+V'] },
+  { action: 'zoomIn',    group: 'Terminal', label: 'Bigger text',      win: ['Ctrl+='],       mac: ['Meta+='] },
+  { action: 'zoomOut',   group: 'Terminal', label: 'Smaller text',     win: ['Ctrl+-'],       mac: ['Meta+-'] },
+  { action: 'zoomReset', group: 'Terminal', label: 'Normal text size', win: ['Ctrl+0'],       mac: ['Meta+0'] },
+
+  { action: 'palette', group: 'App', label: 'Commands',           win: ['Ctrl+Shift+P'], mac: ['Meta+K', 'Meta+Shift+P'] },
+  { action: 'keys',    group: 'App', label: 'Keyboard shortcuts', win: ['Ctrl+Shift+/'], mac: ['Meta+/'] },
+  { action: 'config',  group: 'App', label: 'Settings',           win: ['Ctrl+,'],       mac: ['Meta+,'] },
+];
+const SHORTCUT_BY_ACTION = new Map(SHORTCUTS.map((s) => [s.action, s]));
+const MOD_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'NumLock', 'ScrollLock']);
+const KEY_SYM = { ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓' };
+const SYM_KEY = { '←': 'ArrowLeft', '→': 'ArrowRight', '↑': 'ArrowUp', '↓': 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', up: 'ArrowUp', down: 'ArrowDown', ' ': 'Space', space: 'Space', enter: 'Enter', return: 'Enter', tab: 'Tab', esc: 'Escape', escape: 'Escape', backspace: 'Backspace', delete: 'Delete', del: 'Delete', home: 'Home', end: 'End', pageup: 'PageUp', pagedown: 'PageDown', insert: 'Insert', plus: '=' };
+const CODE_CHAR = { Slash: '/', Equal: '=', Minus: '-', Comma: ',', Period: '.', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Semicolon: ';', Quote: "'", Backquote: '`', Space: 'Space' };
+const SHELL_CTRL = {
+  C: 'Ctrl+C interrupts running programs',
+  D: 'Ctrl+D closes the shell',
+  R: 'Ctrl+R searches command history',
+  Z: 'Ctrl+Z suspends running programs',
+  L: 'Ctrl+L clears the screen',
+  W: 'Ctrl+W deletes the previous word',
+  A: 'Ctrl+A jumps to the start of the line',
+  E: 'Ctrl+E jumps to the end of the line',
+  K: 'Ctrl+K cuts to the end of the line',
+  U: 'Ctrl+U clears the current line',
+};
+
+// Normalizes a shortcut string into canonical "Ctrl+Alt+Shift+Meta+Key" form.
+function normalizeCombo(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  let s = raw.trim();
+  if (!s) return '';
+  let ctrl = false, alt = false, shift = false, meta = false;
+  // Support macOS symbol strings like "⌘⇧L" or "⌃1"
+  if (/[⌘⌃⌥⇧]/.test(s) && !s.includes('+')) {
+    if (s.includes('⌃')) { ctrl = true; s = s.replace(/⌃/g, ''); }
+    if (s.includes('⌥')) { alt = true; s = s.replace(/⌥/g, ''); }
+    if (s.includes('⇧')) { shift = true; s = s.replace(/⇧/g, ''); }
+    if (s.includes('⌘')) { meta = true; s = s.replace(/⌘/g, ''); }
+  }
+  const parts = s.includes('+') ? s.split('+').map((p) => p.trim()).filter(Boolean) : [s];
+  // Handle trailing "+" as the "+" key itself (e.g. "Ctrl++")
+  if (/\+\s*\+$/.test(raw.trim())) parts.push('+');
+  let key = '';
+  for (const p of parts) {
+    const low = p.toLowerCase();
+    if (low === 'ctrl' || low === 'control' || p === '⌃') ctrl = true;
+    else if (low === 'alt' || low === 'option' || low === 'opt' || p === '⌥') alt = true;
+    else if (low === 'shift' || p === '⇧') shift = true;
+    else if (low === 'meta' || low === 'cmd' || low === 'command' || low === 'win' || low === 'super' || p === '⌘') meta = true;
+    else key = p;
+  }
+  if (!key) return '';
+  const low = key.toLowerCase();
+  if (SYM_KEY[key]) key = SYM_KEY[key];
+  else if (SYM_KEY[low]) key = SYM_KEY[low];
+  else if (key === '+') key = '=';
+  else if (/^f([1-9]|1[0-2])$/i.test(key)) key = key.toUpperCase();
+  else if (/^arrow(left|right|up|down)$/i.test(key)) key = 'Arrow' + key[5].toUpperCase() + key.slice(6).toLowerCase();
+  else if (key.length === 1) key = key.toUpperCase();
+  return [ctrl && 'Ctrl', alt && 'Alt', shift && 'Shift', meta && 'Meta', key].filter(Boolean).join('+');
+}
+
+// Converts a KeyboardEvent to a canonical combo string, or "" for bare modifiers.
+function eventToCombo(ev) {
+  if (MOD_KEYS.has(ev.key)) return '';
+  const code = ev.code || '';
+  let key = '';
+  if (/^Digit[0-9]$/.test(code)) key = code.slice(5);
+  else if (ev.key === '+') key = '=';
+  else if (CODE_CHAR[code]) key = CODE_CHAR[code];
+  else if (/^Key[A-Z]$/.test(code)) {
+    key = ev.key && ev.key.length === 1 && /[a-zA-Z]/.test(ev.key) ? ev.key.toUpperCase() : code.slice(3);
+  } else if (/^(Arrow(Left|Right|Up|Down)|Enter|Tab|Backspace|Delete|Home|End|PageUp|PageDown|Insert|F([1-9]|1[0-2]))$/.test(ev.key)) {
+    key = ev.key;
+  } else if (ev.key && ev.key.length === 1) {
+    key = ev.key.toUpperCase();
+  } else {
+    return '';
+  }
+  return [ev.ctrlKey && 'Ctrl', ev.altKey && 'Alt', ev.shiftKey && 'Shift', ev.metaKey && 'Meta', key].filter(Boolean).join('+');
+}
+
+function formatCombo(combo) {
+  const norm = normalizeCombo(combo);
+  if (!norm) return '';
+  const parts = norm.split('+');
+  const key = parts.pop();
+  const dispKey = KEY_SYM[key] || key;
+  const mods = new Set(parts);
   if (isMac) {
-    if (ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey && /^Digit[1-5]$/.test(code)) return VIEWS[code.slice(5) - 1];
-    if (!ev.metaKey || ev.ctrlKey) return null;
-    if (ev.altKey) return !ev.shiftKey && ARROWS[k] ? ARROWS[k] : null;
-    if (ev.shiftKey) {
-      return k === 'p' ? 'palette' : k === 'g' ? 'git' : k === 'f' ? 'searchFiles' : k === 'd' ? 'splitDown' : k === 'Enter' ? 'zoom'
-        : (k === '[' || k === '{' || k === 'ArrowLeft') ? 'prev' : (k === ']' || k === '}' || k === 'ArrowRight') ? 'next' : null;
+    return (mods.has('Meta') ? '⌘' : '') + (mods.has('Ctrl') ? '⌃' : '') + (mods.has('Alt') ? '⌥' : '') + (mods.has('Shift') ? '⇧' : '') + dispKey;
+  }
+  return [mods.has('Ctrl') && 'Ctrl', mods.has('Alt') && 'Alt', mods.has('Shift') && 'Shift', mods.has('Meta') && 'Win', dispKey].filter(Boolean).join('+');
+}
+
+function defaultCombos(item) {
+  return (isMac ? item.mac : item.win).map(normalizeCombo).filter(Boolean);
+}
+
+function effectiveCombos(action, map) {
+  const item = SHORTCUT_BY_ACTION.get(action);
+  if (!item) return [];
+  const src = map || (cfg && cfg.shortcuts) || {};
+  if (Object.prototype.hasOwnProperty.call(src, action)) {
+    const v = normalizeCombo(src[action]);
+    return v ? [v] : [];
+  }
+  return defaultCombos(item);
+}
+
+function isShortcutCustom(action, map) {
+  const item = SHORTCUT_BY_ACTION.get(action);
+  if (!item) return false;
+  const src = map || (cfg && cfg.shortcuts) || {};
+  if (!Object.prototype.hasOwnProperty.call(src, action)) return false;
+  const curVal = normalizeCombo(src[action]);
+  const defVal = defaultCombos(item)[0] || '';
+  return curVal !== defVal;
+}
+
+// Finds duplicate bindings and risky combinations for a shortcuts map.
+function shortcutWarnings(map) {
+  const byCombo = new Map();
+  for (const item of SHORTCUTS) {
+    for (const c of effectiveCombos(item.action, map)) {
+      if (!byCombo.has(c)) byCombo.set(c, []);
+      byCombo.get(c).push(item);
     }
-    if (/^Digit[1-9]$/.test(code)) return 'tab' + code.slice(5);
-    if (code === 'Slash') return 'keys';
-    return { t: 'new', w: 'close', d: 'splitRight', k: 'palette', p: 'palette', o: 'openFile', b: 'panel', f: 'find', ',': 'config',
-      '[': 'paneLeft', ']': 'paneRight', '=': 'zoomIn', '+': 'zoomIn', '-': 'zoomOut', '0': 'zoomReset' }[k] || null;
   }
-  if (ev.altKey && !ev.ctrlKey && !ev.shiftKey && !ev.metaKey && /^Digit[1-9]$/.test(code)) return 'tab' + code.slice(5);
-  if (ev.ctrlKey && ev.altKey && !ev.shiftKey && !ev.metaKey) return ARROWS[k] || null;
-  if (!ev.ctrlKey || ev.altKey || ev.metaKey) return null;
-  if (ev.shiftKey) {
-    if (/^Digit[1-5]$/.test(code)) return VIEWS[code.slice(5) - 1];
-    if (k === 'Enter') return 'zoom';
-    if (k === 'ArrowLeft') return 'prev';
-    if (k === 'ArrowRight') return 'next';
-    if (code === 'Slash') return 'keys';
-    return { t: 'new', w: 'close', d: 'splitRight', e: 'splitDown', g: 'git', o: 'openFile', h: 'searchFiles', p: 'palette', b: 'panel', f: 'find', c: 'copy', v: 'paste' }[k] || null;
+  const warns = new Map();
+  const add = (action, w) => { if (!warns.has(action)) warns.set(action, []); warns.get(action).push(w); };
+  for (const item of SHORTCUTS) {
+    const combos = effectiveCombos(item.action, map);
+    for (const c of combos) {
+      const holders = byCombo.get(c) || [];
+      if (holders.length > 1) {
+        const others = holders.filter((h) => h.action !== item.action);
+        add(item.action, { kind: 'conflict', combo: c, others, text: `Already used by ${others.map((o) => o.label).join(', ')}` });
+      }
+      if (isMac ? /^Meta\+[1-9]$/.test(c) : /^Alt\+[1-9]$/.test(c)) {
+        add(item.action, { kind: 'warn', combo: c, text: 'Overrides Go to tab 1 to 9' });
+      }
+      const parts = c.split('+');
+      const key = parts[parts.length - 1];
+      const mods = new Set(parts.slice(0, -1));
+      if (!mods.has('Ctrl') && !mods.has('Alt') && !mods.has('Meta') && !/^F([1-9]|1[0-2])$/.test(key)) {
+        add(item.action, { kind: 'warn', combo: c, text: 'Without Ctrl/Alt, this will block typing that key in the terminal' });
+      }
+      if (!isMac && mods.size === 1 && mods.has('Ctrl') && SHELL_CTRL[key]) {
+        add(item.action, { kind: 'warn', combo: c, text: `Usually used by the shell (${SHELL_CTRL[key]})` });
+      }
+      if (!isMac && mods.has('Ctrl') && mods.has('Alt') && !mods.has('Shift') && !mods.has('Meta') && /^[A-Z0-9]$/.test(key)) {
+        add(item.action, { kind: 'warn', combo: c, text: 'Ctrl+Alt with letters or digits is AltGr on many keyboards' });
+      }
+    }
   }
-  if (k === '=' || k === '+') return 'zoomIn';
-  if (k === '-') return 'zoomOut';
-  if (k === '0') return 'zoomReset';
-  if (k === ',') return 'config';
+  return warns;
+}
+
+let comboToAction = new Map();
+function rebuildShortcuts() {
+  comboToAction = new Map();
+  for (const item of SHORTCUTS) {
+    for (const c of effectiveCombos(item.action)) {
+      if (!comboToAction.has(c)) comboToAction.set(c, item.action);
+    }
+  }
+}
+
+function shortcut(ev) {
+  const combo = eventToCombo(ev);
+  if (!combo) return null;
+  if (comboToAction.has(combo)) return comboToAction.get(combo);
+  if (isMac && /^Meta\+[1-9]$/.test(combo)) return 'tab' + combo.slice(5);
+  if (!isMac && /^Alt\+[1-9]$/.test(combo)) return 'tab' + combo.slice(4);
   return null;
+}
+
+// Runs a command in the focused pane when its shell is at the prompt; otherwise
+// opens a new tab in the same folder so a running program is not disturbed.
+function runInPane(command, label) {
+  const p = cur();
+  if (!p || !p.id || p.dead || p.gone || p.running) {
+    launch({ name: label, command });
+    return;
+  }
+  p.sentInput = true;
+  api.Write(p.id, command + '\r');
+  p.term.focus();
+}
+
+function toolCommand(prog) {
+  const found = (cfg.ai && cfg.ai.tools || []).find((l) => l && l.command && progName(l.command) === prog);
+  return found ? { name: found.name || prog, command: found.command } : { name: prog === 'claude' ? 'Claude' : prog, command: prog };
 }
 
 function run(action) {
   const p = cur();
   switch (action) {
+    case 'openClaude': { const t = toolCommand('claude'); runInPane(t.command, t.name); break; }
+    case 'openOpencode': { const t = toolCommand('opencode'); runInPane(t.command, t.name); break; }
+    case 'openVSCode': runInPane('code .', 'VS Code'); break;
     case 'new': openTab({ cwd: p && p.cwd }); break;
     case 'close': if (p) closePane(p); break;          // the pane; its tab when it is the last one
     case 'closeTab': if (activeTab) closeTab(activeTab); break;
@@ -959,6 +1194,23 @@ window.addEventListener('keydown', (ev) => {
   if (ev.target.closest && ev.target.closest('.xterm')) return;   // the terminal handles its own
   if (!$('dialog').hidden) return;                        // so does a dialog
   if (!$('settings').hidden) {                            // the dialog keeps its keys
+    if (recordingAction) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (ev.key === 'Escape') { recordingAction = null; renderShortcutsList(); return; }
+      if ((ev.key === 'Backspace' || ev.key === 'Delete') && !ev.ctrlKey && !ev.altKey && !ev.shiftKey && !ev.metaKey) {
+        setDraftShortcut(recordingAction, '');
+        recordingAction = null;
+        renderShortcutsList();
+        return;
+      }
+      const combo = eventToCombo(ev);
+      if (!combo) return;
+      setDraftShortcut(recordingAction, combo);
+      recordingAction = null;
+      renderShortcutsList();
+      return;
+    }
     if (ev.key === 'Escape') { ev.preventDefault(); closeSettings(); return; }
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') { ev.preventDefault(); saveSettings(); return; }
     if (shortcut(ev) === 'config') { ev.preventDefault(); closeSettings(); }
@@ -1042,6 +1294,31 @@ function launch(l, where) {
   openTab({ profileId, cwd: (where && where.cwd) || (p && p.cwd) || '', run: l.command, label: l.name });
 }
 
+function cdCommand(profileId, cwd) {
+  const prof = profile(profileId);
+  if (prof && prof.kind === 'posix') return `cd -- ${shq(cwd)}\r`;
+  if (profileId === 'powershell') return `Set-Location -LiteralPath '${String(cwd).replace(/'/g, "''")}'\r`;
+  return `cd /d "${String(cwd).replace(/"/g, '')}"\r`;
+}
+
+// Opens a project in the current pane when its shell is at the prompt; otherwise
+// opens a new tab so a running program is not disturbed.
+function openProject(where) {
+  const p = cur();
+  if (!p || !p.id || p.dead || p.gone || p.running || p.profileId !== where.profileId) {
+    openTab(where);
+    return;
+  }
+  p.sentInput = true;
+  api.Write(p.id, cdCommand(p.profileId, where.cwd));
+  if (profile(p.profileId)?.kind === 'windows') {
+    p.cwd = where.cwd;
+    renderTab(p.tab);
+    gitSoon(true);
+  }
+  p.term.focus();
+}
+
 function renderBar() {
   const box = $('launchers');
   box.replaceChildren();
@@ -1052,8 +1329,12 @@ function renderBar() {
     }));
   }
   $('profile-btn').hidden = boot.profiles.length < 2;
-  const mod = isMac ? '⌃' : 'Ctrl+Shift+';
-  document.querySelectorAll('.view-btn').forEach((b, i) => { b.title = `${b.textContent} (${mod}${i + 1})`; });
+  const tip = (label, action) => { const k = keyText(action); return k ? `${label} (${k})` : label; };
+  $('new-tab').title = tip('New tab', 'new');
+  $('palette-btn').title = tip('Commands', 'palette');
+  $('keys-btn').title = tip('Keyboard shortcuts', 'keys');
+  $('settings-btn').title = tip('Settings', 'config');
+  document.querySelectorAll('.view-btn').forEach((b) => { b.title = tip(b.textContent, b.dataset.view); });
 }
 
 function closeMenu() { $('menu').hidden = true; $('menu').replaceChildren(); }
@@ -2833,79 +3114,63 @@ $('dialog').addEventListener('keydown', (ev) => {
 });
 
 // ───────────────────────── keyboard shortcuts window ─────────────────────────
-// Every key of the app, by group: [what it does, its action (for the palette), the keys
-// on Windows and Linux, the keys on macOS]. Keep it in step with shortcut().
+// Built from SHORTCUTS (reflecting any user overrides) plus contextual keys.
 
-const KEYMAP = [
-  ['Tabs', [
-    ['New tab', 'new', ['Ctrl+Shift+T'], ['⌘T']],
-    ['Next tab', 'next', ['Ctrl+Shift+→', 'Ctrl+Tab'], ['⌘⇧→', '⌃Tab', '⌘⇧]']],
-    ['Previous tab', 'prev', ['Ctrl+Shift+←', 'Ctrl+Shift+Tab'], ['⌘⇧←', '⌃⇧Tab', '⌘⇧[']],
-    ['Go to tab 1 to 9', '', ['Alt+1…9'], ['⌘1…9']],
-  ]],
-  ['Panes', [
-    ['Split right', 'splitRight', ['Ctrl+Shift+D'], ['⌘D']],
-    ['Split down', 'splitDown', ['Ctrl+Shift+E'], ['⌘⇧D']],
-    ['Go to the pane on that side', '', ['Ctrl+Alt+←↑↓→'], ['⌘⌥←↑↓→']],
-    ['Previous / next pane', '', [], ['⌘[', '⌘]']],
-    ['Maximise pane, and back', 'zoom', ['Ctrl+Shift+Enter'], ['⌘⇧Enter']],
-    ['Close pane', 'close', ['Ctrl+Shift+W'], ['⌘W']],
-  ]],
-  ['Side panels', [
-    ['Ports', 'ports', ['Ctrl+Shift+1'], ['⌃1']],
-    ['SSH', 'ssh', ['Ctrl+Shift+2'], ['⌃2']],
-    ['Projects', 'projects', ['Ctrl+Shift+3'], ['⌃3']],
-    ['Git', 'git', ['Ctrl+Shift+G', 'Ctrl+Shift+4'], ['⌘⇧G', '⌃4']],
-    ['Files', 'files', ['Ctrl+Shift+5'], ['⌃5']],
-    ['Show / hide the last panel', 'panel', ['Ctrl+Shift+B'], ['⌘B']],
-    ['Go into the open panel', '', ['Ctrl+Alt+→'], ['⌘⌥→']],
-    ['Move in the panel', '', ['↑ ↓', '← →'], ['↑ ↓', '← →']],
-    ['Back to the terminal', '', ['Esc', 'Ctrl+Alt+←'], ['Esc', '⌘⌥←']],
-  ]],
-  ['Files', [
-    ['Open a file by name', 'openFile', ['Ctrl+Shift+O'], ['⌘O']],
-    ['Search inside the files', 'searchFiles', ['Ctrl+Shift+H'], ['⌘⇧F']],
-  ]],
-  ['Git panel', [
-    ['Commit (in the message box)', '', ['Ctrl+Enter'], ['⌘Enter']],
-    ['Save the file you edited', '', ['Ctrl+S'], ['⌘S']],
-    ['Next / previous change', '', ['F7', 'Shift+F7'], ['F7', '⇧F7']],
-    ['Next / previous file', '', ['F8', 'Shift+F8'], ['F8', '⇧F8']],
-    ['Find in the file', '', ['Ctrl+F'], ['⌘F']],
-    ['Close the diff', '', ['Esc'], ['Esc']],
-  ]],
-  ['Terminal', [
-    ['Find', 'find', ['Ctrl+Shift+F'], ['⌘F']],
-    ['Copy', 'copy', ['Ctrl+Shift+C', 'Ctrl+C on a selection'], ['⌘C']],
-    ['Paste', 'paste', ['Ctrl+Shift+V'], ['⌘V']],
-    ['Bigger text', 'zoomIn', ['Ctrl+='], ['⌘=']],
-    ['Smaller text', 'zoomOut', ['Ctrl+-'], ['⌘-']],
-    ['Normal text size', 'zoomReset', ['Ctrl+0'], ['⌘0']],
-  ]],
-  ['App', [
-    ['Commands', 'palette', ['Ctrl+Shift+P'], ['⌘K', '⌘⇧P']],
-    ['Keyboard shortcuts', 'keys', ['Ctrl+Shift+/'], ['⌘/']],
-    ['Settings', 'config', ['Ctrl+,'], ['⌘,']],
-    ['Save the settings', '', ['Ctrl+S'], ['⌘S']],
-  ]],
-];
-const comboKeys = (row) => {
-  const ks = isMac ? row[3] : row[2];
-  // Windows: Ctrl+V pastes too
-  return !isMac && row[1] === 'paste' && boot.platform === 'windows' ? ks.concat('Ctrl+V') : ks;
+const EXTRA_KEYS = {
+  Tabs: [['Go to tab 1 to 9', ['Alt+1…9'], ['⌘1…9']]],
+  'Side panels': [
+    ['Go into the open panel', ['Ctrl+Alt+→'], ['⌘⌥→']],
+    ['Move in the panel', ['↑ ↓', '← →'], ['↑ ↓', '← →']],
+    ['Back to the terminal', ['Esc', 'Ctrl+Alt+←'], ['Esc', '⌘⌥←']],
+  ],
+  'Git panel': [
+    ['Commit (in the message box)', ['Ctrl+Enter'], ['⌘Enter']],
+    ['Save the file you edited', ['Ctrl+S'], ['⌘S']],
+    ['Next / previous change', ['F7', 'Shift+F7'], ['F7', '⇧F7']],
+    ['Next / previous file', ['F8', 'Shift+F8'], ['F8', '⇧F8']],
+    ['Find in the file', ['Ctrl+F'], ['⌘F']],
+    ['Close the diff', ['Esc'], ['Esc']],
+  ],
+  App: [['Save the settings', ['Ctrl+S'], ['⌘S']]],
 };
-// The first key of an action, for the palette.
+
+const KEY_GROUPS = ['Tools', 'Tabs', 'Panes', 'Side panels', 'Files', 'Git panel', 'Terminal', 'App'];
+
+function displayCombos(action) {
+  const ks = effectiveCombos(action).map(formatCombo);
+  if (!isMac && action === 'copy') ks.push('Ctrl+C on a selection');
+  if (!isMac && action === 'paste' && boot && boot.platform === 'windows') ks.push('Ctrl+V');
+  return ks;
+}
+
+// The first key of an action, for the palette and tooltips.
 function keyText(action) {
-  for (const [, rows] of KEYMAP) for (const r of rows) if (r[1] === action) return comboKeys(r)[0] || '';
-  return '';
+  const cs = effectiveCombos(action);
+  return cs.length ? formatCombo(cs[0]) : '';
 }
 
 function renderKeys() {
-  $('keys-body').replaceChildren(...KEYMAP.map(([group, rows]) => el('section', { class: 'keys-group' },
-    el('h2', { text: group }),
-    ...rows.filter((r) => comboKeys(r).length).map((r) => el('div', { class: 'keys-row' },
-      el('span', { class: 'what', text: r[0] }),
-      el('span', { class: 'combos' }, ...comboKeys(r).map((k) => el('kbd', { text: k }))))))));
+  const sections = [];
+  for (const group of KEY_GROUPS) {
+    const rows = [];
+    for (const item of SHORTCUTS) {
+      if (item.group !== group) continue;
+      const ks = displayCombos(item.action);
+      if (!ks.length && !isShortcutCustom(item.action)) continue;
+      rows.push(el('div', { class: 'keys-row' },
+        el('span', { class: 'what', text: item.label }),
+        el('span', { class: 'combos' }, ...(ks.length ? ks.map((k) => el('kbd', { text: k })) : [el('span', { class: 's-key-none', text: 'Not set' })]))));
+    }
+    for (const [label, win, mac] of EXTRA_KEYS[group] || []) {
+      const ks = isMac ? mac : win;
+      if (!ks.length) continue;
+      rows.push(el('div', { class: 'keys-row' },
+        el('span', { class: 'what', text: label }),
+        el('span', { class: 'combos' }, ...ks.map((k) => el('kbd', { text: k })))));
+    }
+    if (rows.length) sections.push(el('section', { class: 'keys-group' }, el('h2', { text: group }), ...rows));
+  }
+  $('keys-body').replaceChildren(...sections);
 }
 function toggleKeys() { if ($('keys').hidden) openKeys(); else closeKeys(); }
 function openKeys() {
@@ -2922,6 +3187,7 @@ function closeKeys() {
   if (cur()) cur().term.focus();
 }
 $('keys-btn').addEventListener('click', () => toggleKeys());
+$('keys-edit').addEventListener('click', () => { closeKeys(); openSettings('shortcuts'); });
 $('keys-close').addEventListener('click', closeKeys);
 $('keys').addEventListener('mousedown', (ev) => { if (ev.target === $('keys')) closeKeys(); });
 
@@ -2937,8 +3203,11 @@ function paletteSource() {
   const here = p0 && p0.cwd ? shortPath(p0.cwd) : '';
   const items = [];
   for (const l of aiTools()) {
-    items.push({ kind: 'ai', label: l.name, hint: here ? `in ${here}` : l.command, search: l.command, run: () => launch(l) });
+    const prog = progName(l.command || '');
+    const keys = prog === 'claude' ? keyText('openClaude') : prog === 'opencode' ? keyText('openOpencode') : '';
+    items.push({ kind: 'ai', label: l.name, hint: here ? `in ${here}` : l.command, search: l.command, keys, run: () => launch(l) });
   }
+  items.push({ kind: 'run', label: 'Open Visual Studio Code', hint: here ? `in ${here}` : 'code .', search: 'vscode code editor', keys: keyText('openVSCode'), run: () => run('openVSCode') });
   for (const l of cfg.launchers || []) {
     items.push({ kind: 'run', label: l.name, hint: here ? `in ${here}` : l.command, search: l.command, run: () => launch(l) });
   }
@@ -2986,6 +3255,7 @@ function paletteSource() {
   );
   if (aiOn()) items.push(
     { kind: 'app', label: 'Copilot usage', hint: copilot && !copilot.unlimited ? `${Math.round(copilotUsed(copilot))}% used` : 'premium requests used', search: 'github billing quota premium requests', run: () => { if (!copilotOn()) openSettings('ai'); else refreshCopilot(true).then(() => { if (copilot) openCopilotCard(); }); } },
+    { kind: 'app', label: 'Claude usage', hint: claude ? `${Math.round(claudeUsed(claude))}% used` : '5-hour and weekly limits', search: 'anthropic quota limits subscription', run: () => { if (!claudeOn()) openSettings('ai'); else refreshClaude('asked').then(() => { if (claude) openClaudeCard(); }); } },
     { kind: 'app', label: 'Open Copilot settings on GitHub', search: 'github billing usage', run: () => api.OpenURL(COPILOT_PAGE).catch(toast) },
   );
   const tools = aiTools();
@@ -2993,7 +3263,7 @@ function paletteSource() {
     const where = { profileId: pid, cwd: p.path };
     items.push({
       kind: 'project', label: p.name, hint: shortPath(p.path), search: p.root,
-      run: (alt) => (alt && tools[0] ? launch(tools[0], where) : openTab(where)),
+      run: (alt) => (alt && tools[0] ? launch(tools[0], where) : openProject(where)),
       alt: tools[0] ? tools[0].name : '',
       tools: tools.map((l) => ({ name: l.name, title: `${l.command} in ${p.name}`, run: () => launch(l, where) })),
     });
@@ -3129,8 +3399,8 @@ function markPalette() {
   }
   const it = paletteItems[paletteSel];
   $('palette-foot').textContent = picker ? (picker.mode === 'grep' && picker.matches && picker.matches.length >= 300 ? 'Showing the first 300 lines · ' : '') + 'Enter: open · Esc: close'
-    : it && it.alt
-    ? `Enter: open in a new tab · Shift+Enter: open with ${it.alt}` + (it.tools.length > 1 ? ` · ${isMac ? '⌥' : 'Alt+'}1–${Math.min(9, it.tools.length)}: open with that AI tool` : '')
+    : it && it.kind === 'project'
+    ? 'Enter: open in this pane' + (it.alt ? ` · Shift+Enter: open with ${it.alt}` : ' · Esc: close') + (it.tools && it.tools.length > 1 ? ` · ${isMac ? '⌥' : 'Alt+'}1–${Math.min(9, it.tools.length)}: open with that AI tool` : '')
     : 'Enter: run · Esc: close';
 }
 function pick(i, alt) {
@@ -3180,10 +3450,12 @@ function useBoot(b) {
   cfg = boot.config;
   fontSize = cfg.fontSize;
   cache.clear();
+  rebuildShortcuts();
   renderBar();
   applyLook();
   restartGitTimer();
   restartCopilotTimer();
+  restartClaudeTimer();
   layoutGit();
   refreshPanel();
 }
@@ -3198,10 +3470,12 @@ async function reloadConfig() {
 // shell of the pane you are in sees them (a WSL tab: /home/…, ~ for home).
 
 const SECTIONS = [
-  ['general', 'General'], ['projects', 'Projects'], ['servers', 'Servers'], ['launchers', 'Launchers'], ['ai', 'AI'], ['ports', 'Ports'], ['git', 'Git'],
+  ['general', 'General'], ['shortcuts', 'Shortcuts'], ['projects', 'Projects'], ['servers', 'Servers'], ['launchers', 'Launchers'], ['ai', 'AI'], ['ports', 'Ports'], ['git', 'Git'],
 ];
 let draft = null;
 let section = 'general';
+let recordingAction = null;
+let shortcutFilter = '';
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 function field(label, control, help) {
@@ -3235,17 +3509,128 @@ function moveBtn(up, disabled, onclick) {
 const pickerProfile = () => profile(panelProfile()) || boot.profiles[0];
 
 function renderSettings(focusLast) {
+  recordingAction = null;
   $('settings-nav').replaceChildren(...SECTIONS.map(([id, name]) => el('button', {
     type: 'button', role: 'tab', text: name, 'aria-selected': String(id === section),
     onclick: () => { section = id; renderSettings(); },
   })));
   const body = $('settings-body');
-  body.replaceChildren(...{ general: sGeneral, projects: sProjects, servers: sServers, launchers: sLaunchers, ai: sAI, ports: sPorts, git: sGit }[section]());
+  body.replaceChildren(...{ general: sGeneral, shortcuts: sShortcuts, projects: sProjects, servers: sServers, launchers: sLaunchers, ai: sAI, ports: sPorts, git: sGit }[section]());
   if (focusLast) {
     const inputs = body.querySelectorAll('.s-list input[type="text"]');
     const target = section === 'servers' ? body.querySelector('.s-list .s-card:last-child input') : inputs[inputs.length - 1];
     if (target) target.focus();
   }
+}
+
+function setDraftShortcut(action, combo) {
+  if (!draft) return;
+  const item = SHORTCUT_BY_ACTION.get(action);
+  const norm = normalizeCombo(combo);
+  const def = item ? (defaultCombos(item)[0] || '') : '';
+  if (norm && norm === def) delete draft.shortcuts[action];
+  else if (!norm && !def) delete draft.shortcuts[action];
+  else draft.shortcuts[action] = norm;
+}
+
+function sShortcuts() {
+  const filterInput = input(shortcutFilter, (v) => { shortcutFilter = v; renderShortcutsList(); }, {
+    placeholder: 'Filter shortcuts by name or key…',
+    'aria-label': 'Filter shortcuts',
+  });
+  const countBadge = el('span', { id: 's-keys-conflicts', class: 's-keys-conflicts', hidden: true });
+  const resetAll = el('button', {
+    type: 'button', id: 's-keys-reset-all', class: 'btn small', text: 'Reset all',
+    onclick: () => { draft.shortcuts = {}; recordingAction = null; renderShortcutsList(); },
+  });
+  const list = el('div', { id: 's-keys-list', class: 's-keys-list' });
+  setTimeout(renderShortcutsList);
+  return [
+    el('p', { class: 's-intro', text: 'Click any shortcut and press the keys you want. Press Esc to cancel, or Backspace to clear it.' }),
+    el('div', { class: 's-keys-bar' }, filterInput, countBadge, resetAll),
+    list,
+  ];
+}
+
+function renderShortcutsList() {
+  const box = document.getElementById('s-keys-list');
+  if (!box || !draft) return;
+  const map = draft.shortcuts || {};
+  const warns = shortcutWarnings(map);
+  const q = shortcutFilter.trim().toLowerCase();
+
+  let conflictActions = 0;
+  for (const ws of warns.values()) if (ws.some((w) => w.kind === 'conflict')) conflictActions++;
+  const badge = document.getElementById('s-keys-conflicts');
+  if (badge) {
+    badge.hidden = conflictActions === 0;
+    badge.textContent = conflictActions === 1 ? '1 conflict' : `${conflictActions} conflicts`;
+  }
+  const resetAll = document.getElementById('s-keys-reset-all');
+  if (resetAll) resetAll.disabled = !SHORTCUTS.some((s) => isShortcutCustom(s.action, map));
+
+  const groups = [];
+  for (const group of KEY_GROUPS) {
+    const items = SHORTCUTS.filter((s) => s.group === group);
+    if (!items.length) continue;
+    const rows = [];
+    for (const item of items) {
+      const combos = effectiveCombos(item.action, map);
+      const formatted = combos.map(formatCombo);
+      if (q) {
+        const hay = `${item.label} ${item.group} ${formatted.join(' ')} ${combos.join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) continue;
+      }
+      const ws = warns.get(item.action) || [];
+      const hasConflict = ws.some((w) => w.kind === 'conflict');
+      const custom = isShortcutCustom(item.action, map);
+      const rec = recordingAction === item.action;
+
+      const keyBtn = el('button', {
+        type: 'button',
+        class: 's-key-btn' + (rec ? ' recording' : '') + (hasConflict ? ' conflict' : ''),
+        title: rec ? 'Press keys… (Esc to cancel, Backspace to clear)' : 'Click to change shortcut',
+        onclick: () => {
+          recordingAction = rec ? null : item.action;
+          renderShortcutsList();
+        },
+      }, ...(rec
+        ? [el('span', { class: 's-key-rec', text: 'Press keys…' })]
+        : formatted.length
+          ? formatted.map((k) => el('kbd', { text: k }))
+          : [el('span', { class: 's-key-none', text: 'Not set' })]));
+
+      const clearBtn = combos.length ? el('button', {
+        type: 'button', class: 'btn icon', title: 'Clear shortcut', 'aria-label': `Clear ${item.label}`,
+        onclick: () => { setDraftShortcut(item.action, ''); recordingAction = null; renderShortcutsList(); },
+      }, xIcon()) : null;
+
+      const resetBtn = custom ? el('button', {
+        type: 'button', class: 'btn icon move', title: 'Reset to default', 'aria-label': `Reset ${item.label}`,
+        onclick: () => { delete draft.shortcuts[item.action]; recordingAction = null; renderShortcutsList(); },
+      }, icon('M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v2.6h-2.6')) : null;
+
+      const msgs = ws.map((w) => el('div', { class: `s-key-msg ${w.kind}` },
+        el('span', { text: w.text }),
+        w.kind === 'conflict' ? el('button', {
+          type: 'button', class: 'link', text: 'Use here',
+          title: 'Clear the other action so only this one uses the shortcut',
+          onclick: () => {
+            for (const other of w.others) setDraftShortcut(other.action, '');
+            recordingAction = null;
+            renderShortcutsList();
+          },
+        }) : null));
+
+      rows.push(el('div', { class: 's-key-row' + (hasConflict ? ' conflict' : '') },
+        el('div', { class: 's-key-main' },
+          el('span', { class: 's-key-label' }, item.label, custom ? el('span', { class: 's-key-tag', text: 'edited' }) : null),
+          el('div', { class: 's-key-controls' }, keyBtn, clearBtn, resetBtn)),
+        ...msgs));
+    }
+    if (rows.length) groups.push(el('section', { class: 's-keys-group' }, el('h3', { text: group }), ...rows));
+  }
+  box.replaceChildren(...(groups.length ? groups : [el('div', { class: 's-empty', text: 'No matching shortcuts.' })]));
 }
 
 function sGeneral() {
@@ -3442,11 +3827,13 @@ function sAI() {
       }))),
     el('div', { class: 's-grid' },
       el('span'), el('div', { class: 's-field' }, check('Show Copilot usage in the top bar', draft.copilot, (v) => { draft.copilot = v; }),
-        el('span', { class: 'help', text: 'How much of your GitHub Copilot premium requests is left. Needs the GitHub CLI (gh), logged in with gh auth login.' }))));
+        el('span', { class: 'help', text: 'How much of your GitHub Copilot premium requests is left. Needs the GitHub CLI (gh), logged in with gh auth login.' })),
+      el('span'), el('div', { class: 's-field' }, check('Show Claude usage in the top bar', draft.claude !== false, (v) => { draft.claude = v; }),
+        el('span', { class: 'help', text: 'How much of your Claude Pro or Max 5-hour and weekly limits is used. Needs Claude Code, logged in with your Claude account.' }))));
   return [
     el('div', { class: 's-grid' },
       el('span'), el('div', { class: 's-field' }, check('Use AI tools', a.enabled, (v) => { a.enabled = v; renderSettings(); }),
-        el('span', { class: 'help', text: 'Off: no AI buttons, palette entries or Copilot badge anywhere in the app.' }))),
+        el('span', { class: 'help', text: 'Off: no AI buttons, palette entries or usage badges anywhere in the app.' }))),
     rest,
   ];
 }
@@ -3510,6 +3897,9 @@ function openSettings(to, addServer) {
   draft.ai = { enabled: !!(cfg.ai && cfg.ai.enabled), tools: clone((cfg.ai && cfg.ai.tools) || []) };
   draft.hiddenPorts = draft.hiddenPorts || [];
   draft.git = Object.assign({}, cfg.git || {});
+  draft.shortcuts = Object.assign({}, cfg.shortcuts || {});
+  recordingAction = null;
+  shortcutFilter = '';
   section = to || section;
   if (addServer) draft.servers.push({ name: '', hostName: '', user: '', port: '', identity: '' });
   $('settings').hidden = false;
@@ -3520,6 +3910,8 @@ function openSettings(to, addServer) {
 function closeSettings() {
   $('settings').hidden = true;
   draft = null;
+  recordingAction = null;
+  shortcutFilter = '';
   if (cur()) cur().term.focus();
 }
 function toggleSettings() { if ($('settings').hidden) openSettings(); else closeSettings(); }
@@ -3527,6 +3919,18 @@ async function saveSettings() {
   if (!draft) return;
   const bad = draft.servers.find((s) => (s.name || s.user || s.port || s.identity) && !s.hostName.trim());
   if (bad) { section = 'servers'; renderSettings(); toast(`The server ${bad.name || ''} needs an address.`); return; }
+  const warns = shortcutWarnings(draft.shortcuts || {});
+  for (const [action, ws] of warns.entries()) {
+    const conflict = ws.find((w) => w.kind === 'conflict');
+    if (conflict) {
+      const item = SHORTCUT_BY_ACTION.get(action);
+      section = 'shortcuts';
+      shortcutFilter = '';
+      renderSettings();
+      toast(`${formatCombo(conflict.combo)} is used by both ${item.label} and ${conflict.others[0].label}.`);
+      return;
+    }
+  }
   try {
     useBoot(await api.SaveConfig(draft));
     closeSettings();
@@ -3540,7 +3944,10 @@ $('settings-close').addEventListener('click', closeSettings);
 $('settings-cancel').addEventListener('click', closeSettings);
 $('settings-save').addEventListener('click', saveSettings);
 $('settings-file').addEventListener('click', () => { closeSettings(); run('configFile'); });
-$('settings').addEventListener('mousedown', (ev) => { if (ev.target === $('settings')) closeSettings(); });
+$('settings').addEventListener('mousedown', (ev) => {
+  if (ev.target === $('settings')) { closeSettings(); return; }
+  if (recordingAction && !ev.target.closest('.s-key-btn')) { recordingAction = null; renderShortcutsList(); }
+});
 
 // ───────────────────────── updates ─────────────────────────
 
@@ -3635,6 +4042,10 @@ const copilotLevel = (used) => (used >= 90 ? 'out' : used >= 75 ? 'low' : 'ok');
 const copilotReset = (u) => (u.resetDate ? new Date(u.resetDate + 'T00:00:00') : null);
 const daysUntil = (d) => Math.max(0, Math.ceil((d - Date.now()) / 86400000));
 
+const GITHUB_ICON = '<svg class="brand" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>';
+const CLAUDE_ICON = '<svg class="brand claude" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M4.71 15.96l4.72-2.65.08-.23-.08-.13h-.23l-.79-.05-2.7-.07-2.34-.1-2.27-.12-.57-.12L0 11.79l.05-.35.48-.32.69.06 1.52.1 2.28.16 1.65.1 2.45.25h.39l.05-.16-.13-.1-.1-.1-2.36-1.6-2.55-1.69-1.34-.97-.72-.49-.36-.46-.16-1.01.65-.72.88.06.22.06.89.69 1.91 1.48 2.5 1.84.36.3.15-.1.02-.07-.17-.27-1.36-2.45-1.45-2.5-.65-1.04-.17-.62a2.97 2.97 0 01-.1-.73L6.1.13 6.52 0l1 .13.42.37.62 1.42 1.01 2.24 1.56 3.05.46.9.25.84.09.26h.16v-.15l.13-1.7.24-2.1.23-2.69.08-.76.38-.91.75-.49.58.28.48.69-.07.44-.28 1.86-.56 2.88-.36 1.94h.21l.24-.24.98-1.3 1.64-2.05.72-.81.85-.9.54-.43h1.03l.76 1.13-.34 1.16-1.06 1.34-.88 1.14-1.26 1.7-.79 1.36.07.11.19-.02 2.85-.61 1.54-.28 1.84-.31.83.39.09.39-.33.81-1.97.49-2.31.46-3.44.81-.04.03.05.06 1.55.15.66.04h1.62l3.02.22.79.52.47.64-.08.49-1.21.62-1.64-.39-3.82-.91-1.31-.33h-.18v.11l1.09 1.07 2.01 1.81 2.51 2.33.13.58-.32.45-.34-.05-2.2-1.66-.85-.75-1.92-1.62h-.13v.17l.44.65 2.34 3.51.12 1.08-.17.35-.61.21-.66-.12-1.37-1.92-1.41-2.16-1.14-1.94-.14.08-.67 7.25-.32.37-.73.28-.61-.46-.32-.75.32-1.48.39-1.92.31-1.53.29-1.9.17-.63-.01-.04-.14.02-1.44 1.98-2.19 2.96-1.73 1.85-.42.17-.72-.37.07-.66.4-.59 2.39-3.04 1.44-1.88.93-1.09-.01-.16h-.05L4.05 18.3l-1.13.15-.49-.46.06-.75.23-.24 1.91-1.31z"/></svg>';
+const svgEl = (html) => { const t = document.createElement('template'); t.innerHTML = html; return t.content.firstChild; };
+
 // ring draws a circle that fills up to used% (an SVG, numbers only).
 function ring(used, size, stroke) {
   const r = (size - stroke) / 2, c = size / 2;
@@ -3661,7 +4072,7 @@ function renderCopilot() {
   if (b.hidden) return;
   const used = copilotUsed(copilot);
   b.dataset.level = copilotLevel(used);
-  b.innerHTML = ring(used, 16, 3) + `<span>${copilot.unlimited ? '∞' : Math.round(used) + '% used'}</span>`;
+  b.innerHTML = GITHUB_ICON + ring(used, 16, 3) + `<span>${copilot.unlimited ? '∞' : Math.round(used) + '% used'}</span>`;
   b.title = ['GitHub Copilot', ...copilotDetails(), '', 'Click for more'].join('\n');
   b.setAttribute('aria-label', copilot.unlimited ? 'Copilot: unlimited' : `Copilot: ${Math.round(used)}% of premium requests used`);
 }
@@ -3689,7 +4100,7 @@ function openCopilotCard() {
   }
   const ago = Math.round((Date.now() - copilotAt) / 60000);
   menu.replaceChildren(
-    el('div', { class: 'cc-head' }, el('b', { text: 'GitHub Copilot' }), u.plan ? el('span', { class: 'cc-plan', text: u.plan }) : null),
+    el('div', { class: 'cc-head' }, svgEl(GITHUB_ICON), el('b', { text: 'GitHub Copilot' }), u.plan ? el('span', { class: 'cc-plan', text: u.plan }) : null),
     el('div', { class: 'cc-main' }, big, el('div', { class: 'cc-rows' }, ...rows)),
     el('div', { class: 'cc-foot' },
       el('span', { text: ago < 1 ? 'Updated just now' : `Updated ${ago} min ago` }),
@@ -3710,6 +4121,88 @@ $('copilot-btn').addEventListener('click', () => {
   else openCopilotCard();
 });
 window.addEventListener('focus', () => refreshCopilot(false));
+
+// ───────────────────────── Claude usage ─────────────────────────
+
+// The pill for a Claude Pro/Max subscription: the 5-hour and weekly limits of Claude
+// Code's /usage, read with Claude Code's own login. The pill shows the fuller one.
+const CLAUDE_PAGE = 'https://claude.ai/settings/usage';
+function claudeOn() { return cfg.claude !== false && aiOn(); }
+let claude = null, claudeAt = 0, claudeBusy = false, claudeTimer = 0;
+
+async function refreshClaude(force) {
+  if (!claudeOn() || claudeBusy || (!force && Date.now() - claudeAt < 60000)) return;
+  claudeBusy = true;
+  renderClaude();
+  try {
+    claude = await api.ClaudeUsage(boot.defaultProfile);
+  } catch (err) {
+    if (force === 'asked') toast(`Claude usage: ${err}`);
+    // A login problem hides the pill; anything else (rate limits, network) keeps the last numbers.
+    if (/log|refused/i.test(String(err))) claude = null;
+  }
+  claudeAt = Date.now();
+  claudeBusy = false;
+  renderClaude();
+}
+function restartClaudeTimer() {
+  clearInterval(claudeTimer);
+  if (!claudeOn()) { claude = null; renderClaude(); return; }
+  claudeTimer = setInterval(() => refreshClaude(true), 10 * 60000);
+  refreshClaude(false);
+}
+const claudeLimits = (u) => [['5-hour limit', u.fiveHour], ['Weekly limit', u.sevenDay], ['Weekly Opus', u.sevenDayOpus], ['Weekly Sonnet', u.sevenDaySonnet]].filter(([, l]) => l);
+const claudeUsed = (u) => Math.min(100, Math.max(0, ...claudeLimits(u).map(([, l]) => l.used)));
+function untilText(iso) {
+  if (!iso) return '';
+  const d = new Date(iso), mins = Math.max(0, Math.round((d - Date.now()) / 60000));
+  if (mins < 60) return `in ${mins} min`;
+  if (mins < 24 * 60) return `in ${Math.floor(mins / 60)}h ${mins % 60}m`;
+  return d.toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+}
+function renderClaude() {
+  const b = $('claude-btn');
+  b.hidden = !claudeOn() || !claude;
+  b.classList.toggle('busy', claudeBusy);
+  if (b.hidden) return;
+  const used = claudeUsed(claude);
+  b.dataset.level = copilotLevel(used);
+  b.innerHTML = CLAUDE_ICON + ring(used, 16, 3) + `<span>${Math.round(used)}% used</span>`;
+  b.title = ['Claude', ...claudeLimits(claude).map(([k, l]) => `${k}: ${Math.round(l.used)}% used` + (l.resetsAt ? `, resets ${untilText(l.resetsAt)}` : '')), '', 'Click for more'].join('\n');
+  b.setAttribute('aria-label', `Claude: ${Math.round(used)}% of the limit used`);
+}
+
+function openClaudeCard() {
+  const u = claude, anchor = $('claude-btn'), menu = $('menu');
+  if (!u) return;
+  const used = claudeUsed(u);
+  const limits = claudeLimits(u).map(([k, l]) => el('div', { class: 'cl-limit', 'data-level': copilotLevel(l.used) },
+    el('div', { class: 'cc-row' }, el('span', { text: k }), el('b', { text: `${Math.round(l.used)}%` })),
+    el('div', { class: 'cl-bar' }, el('i', { style: `width:${Math.min(100, l.used)}%` })),
+    l.resetsAt ? el('div', { class: 'cl-reset', text: `Resets ${untilText(l.resetsAt)}` }) : null));
+  const ago = Math.round((Date.now() - claudeAt) / 60000);
+  menu.replaceChildren(
+    el('div', { class: 'cc-head' }, svgEl(CLAUDE_ICON), el('b', { text: 'Claude' }), u.plan ? el('span', { class: 'cc-plan', text: u.plan }) : null),
+    el('div', { class: 'cl-limits' }, ...limits),
+    el('div', { class: 'cc-foot' },
+      el('span', { text: ago < 1 ? 'Updated just now' : `Updated ${ago} min ago` }),
+      el('button', { type: 'button', text: 'Refresh', onclick: () => refreshClaude('asked').then(() => { if (!menu.hidden && menu.classList.contains('card')) openClaudeCard(); }) }),
+      el('button', { type: 'button', text: 'Open on claude.ai', onclick: () => { closeMenu(); api.OpenURL(CLAUDE_PAGE).catch(toast); } })),
+  );
+  menu.classList.add('card');
+  menu.dataset.level = copilotLevel(used);
+  menu.hidden = false;
+  const r = anchor.getBoundingClientRect();
+  menu.style.top = `${r.bottom + 4}px`;
+  menu.style.left = `${Math.max(6, Math.min(r.right - menu.offsetWidth, window.innerWidth - menu.offsetWidth - 6))}px`;
+  menu.querySelector('button').focus();
+}
+$('claude-btn').dataset.menu = '';
+$('claude-btn').addEventListener('click', () => {
+  if (!$('menu').hidden && $('menu').classList.contains('card')) closeMenu();
+  else openClaudeCard();
+});
+window.addEventListener('focus', () => refreshClaude(false));
 $('check-btn').addEventListener('click', () => checkUpdate(true));
 $('update-btn').addEventListener('click', () => installUpdate());
 
@@ -3746,6 +4239,7 @@ async function installUpdate() {
   document.body.classList.add(isMac ? 'mac' : boot.platform);
   $('win').hidden = boot.platform !== 'windows';
   if (boot.platform === 'windows') setupGrips();
+  rebuildShortcuts();
   renderBar();
   applyLook();
   if (boot.configError) toast(`config.json: ${boot.configError}\nUsing the defaults.`);
@@ -3757,6 +4251,7 @@ async function installUpdate() {
   autorun(boot.autorun);
   setTimeout(() => checkUpdate(false), 5000);
   restartCopilotTimer();
+  restartClaudeTimer();
   setInterval(() => checkUpdate(false), 6 * 3600 * 1000);
 })();
 

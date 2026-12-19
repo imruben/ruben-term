@@ -44,8 +44,14 @@ type Config struct {
 	Git         GitSettings `json:"git"`
 	// Copilot shows in the top bar how much of GitHub Copilot's premium requests is
 	// left (needs gh, logged in). Only while AI is on.
-	Copilot bool       `json:"copilot"`
-	AI      AISettings `json:"ai"`
+	Copilot bool `json:"copilot"`
+	// Claude shows in the top bar how much of a Claude subscription's limits is used
+	// (needs Claude Code, logged in). Only while AI is on.
+	Claude bool       `json:"claude"`
+	AI     AISettings `json:"ai"`
+	// Shortcuts overrides the default keyboard shortcuts: action name -> key combo
+	// (an empty string disables that shortcut).
+	Shortcuts map[string]string `json:"shortcuts"`
 }
 
 // AISettings are the AI command-line tools (Claude, opencode, Gemini…). With Enabled
@@ -114,6 +120,7 @@ func defaultConfig() Config {
 		HiddenPorts:  []string{},
 		RestoreTabs:  true,
 		Copilot:      true,
+		Claude:       true,
 		AI: AISettings{
 			Enabled: true,
 			Tools: []Launcher{
@@ -125,6 +132,7 @@ func defaultConfig() Config {
 			View: "side", DiffStyle: "split", Refresh: 5, SmartCommit: true,
 			ConfirmPush: true, GitHub: true, WordWrap: false, FocusChanges: true, PanelWidth: 520,
 		},
+		Shortcuts: map[string]string{},
 	}
 }
 
@@ -230,6 +238,14 @@ func normalize(cfg Config) Config {
 	if cfg.Colors == nil {
 		cfg.Colors = map[string]string{}
 	}
+	shortcuts := map[string]string{}
+	for k, v := range cfg.Shortcuts {
+		k = strings.TrimSpace(k)
+		if k != "" {
+			shortcuts[k] = strings.TrimSpace(v)
+		}
+	}
+	cfg.Shortcuts = shortcuts
 	cfg.ProjectRoots = uniqueTrimmed(cfg.ProjectRoots)
 	cfg.HiddenPorts = uniqueTrimmed(cfg.HiddenPorts)
 	cfg.Launchers = cleanLaunchers(cfg.Launchers)

@@ -18,6 +18,7 @@
     </button>
     <div id="drag"></div>
     <div id="launchers"></div>
+    <button id="claude-btn" class="copilot-pill" hidden></button>
     <button id="copilot-btn" class="copilot-pill" hidden></button>
     <button id="update-btn" class="update-pill" hidden title="Install the new version (the app restarts with the same tabs)"></button>
     <button id="check-btn" class="icon-btn" title="Check for updates" aria-label="Check for updates">
@@ -117,7 +118,10 @@
     <div class="keys-box" role="dialog" aria-modal="true" aria-labelledby="keys-title">
       <header class="keys-head">
         <h1 id="keys-title">Keyboard shortcuts</h1>
-        <button type="button" id="keys-close" class="icon-btn" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+        <div class="keys-head-acts">
+          <button type="button" id="keys-edit" class="btn small">Customize…</button>
+          <button type="button" id="keys-close" class="icon-btn" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+        </div>
       </header>
       <div id="keys-body" tabindex="-1"></div>
     </div>

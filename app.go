@@ -265,8 +265,7 @@ func (a *App) env(profileID string) (*environment, error) {
 // NewSession opens a tab's shell and returns its id. cwd is a folder of that profile's
 // machine; run is a command to start in it (a launcher), empty for a plain shell;
 // typed is a command left at the first prompt, not run (a restored pane).
-// restored: the pane already shows what it showed last time (keep it on screen).
-func (a *App) NewSession(profileID, cwd, run, typed string, restored bool, cols, rows int) (string, error) {
+func (a *App) NewSession(profileID, cwd, run, typed string, cols, rows int) (string, error) {
 	e, err := a.env(profileID)
 	if err != nil {
 		return "", err
@@ -278,7 +277,7 @@ func (a *App) NewSession(profileID, cwd, run, typed string, restored bool, cols,
 	if err != nil {
 		return "", err
 	}
-	return a.sessions.start(spec, cols, rows, restored)
+	return a.sessions.start(spec, cols, rows)
 }
 
 // Write sends what you typed (text).

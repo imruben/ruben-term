@@ -202,7 +202,7 @@ func TestSession(t *testing.T) {
 			exit <- args[1].(int)
 		}
 	})
-	id, err := m.start(spawnSpec{path: "/bin/sh", args: []string{"-c", "stty size; read x; echo \"got:$x\"; exit 3"}}, 100, 30, false)
+	id, err := m.start(spawnSpec{path: "/bin/sh", args: []string{"-c", "stty size; read x; echo \"got:$x\"; exit 3"}}, 100, 30)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +240,7 @@ func TestSessionClose(t *testing.T) {
 			exit <- args[1].(int)
 		}
 	})
-	id, err := m.start(spawnSpec{path: "/bin/sh", args: []string{"-c", "sleep 60"}}, 80, 24, false)
+	id, err := m.start(spawnSpec{path: "/bin/sh", args: []string{"-c", "sleep 60"}}, 80, 24)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,9 +289,13 @@ func TestNormalizeAndMergeHosts(t *testing.T) {
 	cfg.Launchers = []Launcher{{Name: "", Command: "htop"}, {Name: "empty", Command: " "}}
 	cfg.Servers = []Server{{Name: "", HostName: "203.0.113.7", User: "deploy"}, {Name: "nohost"}}
 	cfg.Theme, cfg.FontSize = "pink", 99
+	cfg.Shortcuts = map[string]string{" openClaude ": " Ctrl+Shift+A ", "close": " ", "": "Ctrl+X"}
 	got := normalize(cfg)
 	if len(got.ProjectRoots) != 2 || got.ProjectRoots[0] != "~/dev" || got.ProjectRoots[1] != "~/work" {
 		t.Errorf("roots: %q", got.ProjectRoots)
+	}
+	if len(got.Shortcuts) != 2 || got.Shortcuts["openClaude"] != "Ctrl+Shift+A" || got.Shortcuts["close"] != "" {
+		t.Errorf("shortcuts: %+v", got.Shortcuts)
 	}
 	if len(got.Launchers) != 1 || got.Launchers[0].Name != "htop" {
 		t.Errorf("launchers: %+v", got.Launchers)

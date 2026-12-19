@@ -35,7 +35,7 @@ func TestRealShell(t *testing.T) {
 		}
 	})
 	start := time.Now()
-	id, err := m.start(spec, 120, 30, false)
+	id, err := m.start(spec, 120, 30)
 	if err != nil {
 		t.Fatal(err)
 	}

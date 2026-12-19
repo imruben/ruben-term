@@ -19,15 +19,15 @@ in, and each tab is named after its folder or the program running in it.
 Claude, opencode, Gemini, Codex, Copilot, Aider and others with one click, or any
 command you type. Each one opens in a new tab, in the current folder, from the buttons
 at the top right, the palette or the Projects panel. The first one is the default. One
-switch turns every AI feature off (buttons, palette entries and the Copilot badge).
+switch turns every AI feature off (buttons, palette entries and the usage badges).
 
 **One-click launchers.** Your own programs, such as `pnpm dev` or `ssh myserver`, can
 also be buttons at the top right (Settings → Launchers).
 
 **Command palette.** Press `Ctrl+Shift+P` (`⌘K` on Mac) and type to find any tab,
-project, server, port, launcher or action. On a project, `Shift+Enter` opens it with
-your default AI tool, `Alt+1`…`Alt+9` (`⌥1`… on Mac) or the buttons on the row with
-another one.
+project, server, port, launcher or action. On a project, `Enter` opens it in the
+current pane, `Shift+Enter` opens it with your default AI tool, `Alt+1`…`Alt+9`
+(`⌥1`… on Mac) or the buttons on the row with another one.
 
 **Side panels:**
 - **Files** shows up when the pane is in a git repo: every file of the project as a
@@ -70,9 +70,18 @@ Click it for the exact count, how many are left, when it resets and how many you
 use per day until then. It updates every 10 minutes and needs the GitHub
 CLI (`gh`, logged in with `gh auth login`). Turn it off in Settings → AI.
 
+**Claude usage.** If you use Claude Code with a Claude Pro or Max plan, a badge with
+the Claude logo shows how much of your limits you've used (whichever of the 5-hour
+and weekly limits is fuller). Click it to see each limit with a bar and when it
+resets. It uses Claude Code's own login, so you just need to have run `claude` and
+logged in once. It updates every 10 minutes. Turn it off in Settings → AI.
+
 **Picks up where you left off.** Close the app and reopen it to get the same tabs,
 panes and folders back. Programs from your launchers (Claude, opencode…) and ssh start
 again; any other command waits at the prompt until you press Enter.
+On Windows, scroll up to see the saved output. If a restored WSL shell stays blank,
+the app retries once unless you sent input or a program was launched. You can also
+use **Restart shell** in an unresponsive pane to open a shell in the same folder.
 
 **Works with WSL.** On Windows you can open any WSL distro, PowerShell or cmd. `code .`
 and `open` work from inside WSL.
@@ -91,6 +100,7 @@ zoom, light and dark themes, and a dot on any tab that wants your attention.
 
 | | Windows | macOS |
 |---|---|---|
+| Open Claude / opencode / VS Code (in the focused pane) | `Ctrl+Shift+L` / `Ctrl+Shift+K` / `Ctrl+Shift+S` | `⌘⇧L` / `⌘⇧K` / `⌘⇧S` |
 | New tab | `Ctrl+Shift+T` | `⌘T` |
 | Split right / down | `Ctrl+Shift+D` / `Ctrl+Shift+E` | `⌘D` / `⌘⇧D` |
 | Move between panes | `Ctrl+Alt+arrows` | `⌘⌥arrows` |
@@ -104,7 +114,9 @@ zoom, light and dark themes, and a dot on any tab that wants your attention.
 | Settings | `Ctrl+,` | `⌘,` |
 | All the shortcuts | `Ctrl+Shift+/` | `⌘/` |
 
-`Ctrl+Shift+/` (or the keyboard button in the bar) lists every shortcut. With a side
+`Ctrl+Shift+/` (or the keyboard button in the bar) lists every shortcut, and you can
+change any of them in **Settings → Shortcuts** (with warnings when a shortcut is
+already in use). With a side
 panel open, `Ctrl+Alt+→` (`⌘⌥→`) from the rightmost pane moves into it: the arrows move
 around, `Enter` opens, `Esc` or `Ctrl+Alt+←` goes back to the terminal.
 

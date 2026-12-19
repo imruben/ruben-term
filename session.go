@@ -40,20 +40,16 @@ func newSessions(emit func(string, ...any)) *sessions {
 	return &sessions{byID: map[string]*session{}, emit: emit}
 }
 
-// start runs spec in a new pty. inherit: the terminal already shows something (a
-// restored tab), so on Windows the console must not clear it.
-func (m *sessions) start(spec spawnSpec, cols, rows int, inherit bool) (string, error) {
+func (m *sessions) start(spec spawnSpec, cols, rows int) (string, error) {
 	if cols < 2 {
 		cols = 80
 	}
 	if rows < 2 {
 		rows = 24
 	}
-	newPty := pty.New
-	if inherit {
-		newPty = pty.NewInheritCursor
-	}
-	p, err := newPty()
+	// Restored output lives in scrollback. A fresh ConPTY can start without
+	// blocking on an inherited cursor position before the shell even runs.
+	p, err := pty.New()
 	if err != nil {
 		return "", err
 	}
