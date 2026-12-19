@@ -108,9 +108,9 @@ function store(key, value) {
 // ───────────────────────── theme and font ─────────────────────────
 
 const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
-function themeName() {
-  if (cfg.theme === 'light') return 'light';
-  if (cfg.theme === 'system') return systemDark.matches ? 'dark' : 'light';
+function themeName(theme = cfg.theme) {
+  if (theme === 'light') return 'light';
+  if (theme === 'system') return systemDark.matches ? 'dark' : 'light';
   return 'dark';
 }
 function termTheme() {
@@ -1193,6 +1193,10 @@ function onTermKey(p, ev) {
 window.addEventListener('keydown', (ev) => {
   if (ev.target.closest && ev.target.closest('.xterm')) return;   // the terminal handles its own
   if (!$('dialog').hidden) return;                        // so does a dialog
+  if (setup) {                                            // and the welcome guide
+    if (ev.key === 'Escape' && !setup.first && ev.target.tagName !== 'SELECT') { ev.preventDefault(); endSetup(false); }
+    return;
+  }
   if (!$('settings').hidden) {                            // the dialog keeps its keys
     if (recordingAction) {
       ev.preventDefault();
@@ -3245,6 +3249,7 @@ function paletteSource() {
     { kind: 'view', label: 'Bigger text', keys: keyText('zoomIn'), run: () => zoomText(1) },
     { kind: 'view', label: 'Smaller text', keys: keyText('zoomOut'), run: () => zoomText(-1) },
     { kind: 'app', label: 'Keyboard shortcuts', hint: 'every key of the app', search: 'keys keybindings help hotkeys', keys: keyText('keys'), run: () => openKeys() },
+    { kind: 'app', label: 'Welcome guide', hint: 'the first steps, again', search: 'setup tour help onboarding tutorial start', run: () => openSetup(false) },
     { kind: 'app', label: 'Settings', hint: 'project folders, servers, launchers, look', keys: keyText('config'), run: () => openSettings() },
     { kind: 'app', label: 'AI settings', hint: aiOn() ? 'your AI tools' : 'AI is off', search: 'claude opencode gemini codex cli', run: () => openSettings('ai') },
     { kind: 'app', label: 'Add a server', hint: 'Settings · Servers', search: 'vps ssh host', run: () => openSettings('servers', true) },
@@ -3506,9 +3511,10 @@ function moveBtn(up, disabled, onclick) {
   return el('button', { type: 'button', class: 'btn icon move', title: up ? 'Move up' : 'Move down', 'aria-label': up ? 'Move up' : 'Move down', disabled, onclick },
     icon(up ? 'M4 9.5l4-4 4 4' : 'M4 6.5l4 4 4-4'));
 }
-const pickerProfile = () => profile(panelProfile()) || boot.profiles[0];
+const pickerProfile = () => profile(setup ? setupProfile() : panelProfile()) || boot.profiles[0];
 
 function renderSettings(focusLast) {
+  if (setup) { renderSetup(focusLast); return; }          // its steps use parts of Settings
   recordingAction = null;
   $('settings-nav').replaceChildren(...SECTIONS.map(([id, name]) => el('button', {
     type: 'button', role: 'tab', text: name, 'aria-selected': String(id === section),
@@ -3887,17 +3893,22 @@ function sGit() {
   ];
 }
 
+function newDraft() {
+  const d = clone(cfg);
+  d.projectRoots = d.projectRoots || [];
+  d.servers = d.servers || [];
+  d.launchers = d.launchers || [];
+  d.ai = { enabled: !!(cfg.ai && cfg.ai.enabled), tools: clone((cfg.ai && cfg.ai.tools) || []) };
+  d.hiddenPorts = d.hiddenPorts || [];
+  d.git = Object.assign({}, cfg.git || {});
+  d.shortcuts = Object.assign({}, cfg.shortcuts || {});
+  return d;
+}
+
 function openSettings(to, addServer) {
   if (!$('palette').hidden) closePalette();
   closeMenu();
-  draft = clone(cfg);
-  draft.projectRoots = draft.projectRoots || [];
-  draft.servers = draft.servers || [];
-  draft.launchers = draft.launchers || [];
-  draft.ai = { enabled: !!(cfg.ai && cfg.ai.enabled), tools: clone((cfg.ai && cfg.ai.tools) || []) };
-  draft.hiddenPorts = draft.hiddenPorts || [];
-  draft.git = Object.assign({}, cfg.git || {});
-  draft.shortcuts = Object.assign({}, cfg.shortcuts || {});
+  draft = newDraft();
   recordingAction = null;
   shortcutFilter = '';
   section = to || section;
@@ -3948,6 +3959,219 @@ $('settings').addEventListener('mousedown', (ev) => {
   if (ev.target === $('settings')) { closeSettings(); return; }
   if (recordingAction && !ev.target.closest('.s-key-btn')) { recordingAction = null; renderShortcutsList(); }
 });
+
+// ───────────────────────── welcome guide ─────────────────────────
+// A new install opens it before the first tab: what the app is, then the settings worth
+// choosing first. Like Settings it works on `draft`, saved by the last step. Skipping it
+// keeps the defaults. The palette and Settings open it again.
+
+let setup = null;            // while it is open: { first, step, info, touchedAI, done }
+
+const SETUP_STEPS = [
+  ['Welcome to ruben-term', suWelcome],
+  ['How it looks', suLook],
+  ['Your shell', suShell],
+  ['Your projects', suProjects],
+  ['AI tools', suAI],
+  ['Keys to remember', suKeys],
+];
+
+// The shell chosen in the guide: the one whose folders and tools it looks at.
+function setupProfile() {
+  const p = boot.profiles.find((x) => x.id === draft.defaultProfile || x.name === draft.defaultProfile) || boot.profiles[0];
+  return p ? p.id : '';
+}
+
+function openSetup(first) {
+  closeMenu();
+  draft = newDraft();
+  setup = { first, step: 0, info: new Map(), touchedAI: !first, done: null };
+  for (const e of [...$('bar').children, document.querySelector('main')]) if (e.id !== 'win') e.inert = true;
+  $('setup').hidden = false;
+  renderSetup();
+  loadSetupInfo();
+  return new Promise((resolve) => { setup.done = resolve; });
+}
+
+async function endSetup(save) {
+  const s = setup;
+  if (!s || s.saving) return;
+  s.saving = true;
+  if (save || s.first) {
+    try {
+      useBoot(await api.SaveConfig(Object.assign(save ? draft : clone(cfg), { setupDone: true })));
+    } catch (err) {
+      toast(err);
+      if (save) { s.saving = false; return; }
+    }
+  }
+  setup = null;
+  draft = null;
+  $('setup').hidden = true;
+  for (const e of [...$('bar').children, document.querySelector('main')]) e.inert = false;
+  applyLook();                                  // the theme it was trying out
+  if (cur()) cur().term.focus();
+  s.done();
+}
+
+// Asks once per shell what is installed. A WSL distro may have to start first.
+async function loadSetupInfo() {
+  const s = setup;
+  const pid = setupProfile();
+  if (!pid || s.info.has(pid)) return;
+  s.info.set(pid, null);
+  let info = { tools: [], folders: [] };
+  try { info = await api.SetupInfo(pid); } catch (_) { /* nothing to suggest */ }
+  s.info.set(pid, info);
+  if (setup !== s || setupProfile() !== pid) return;
+  useFoundTools();
+  fillSetupFolders();
+  if (SETUP_STEPS[s.step][1] === suAI) renderSetup();
+}
+
+// A new install starts with the AI tools that are installed, until you change them.
+function useFoundTools() {
+  const info = setup.info.get(setupProfile());
+  if (setup.touchedAI || !info) return;
+  const found = AI_PRESETS.filter(([, cmd]) => info.tools.includes(cmd));
+  draft.ai.tools = found.length ? found.map(([name, command]) => ({ name, command })) : clone(cfg.ai.tools || []);
+}
+
+function renderSetup(focusLast) {
+  const [title, body] = SETUP_STEPS[setup.step];
+  const last = setup.step === SETUP_STEPS.length - 1;
+  $('setup-title').textContent = title;
+  $('setup-count').textContent = `${setup.step + 1} of ${SETUP_STEPS.length}`;
+  $('setup-body').replaceChildren(...body());
+  $('setup-back').hidden = setup.step === 0;
+  $('setup-next').textContent = last ? (setup.first ? 'Open the terminal' : 'Save') : 'Next';
+  $('setup-skip').textContent = setup.first ? 'Skip and use the defaults' : 'Close without saving';
+  const inputs = $('setup-body').querySelectorAll('.s-list input');
+  if (focusLast && inputs.length) inputs[inputs.length - 1].focus();
+  else $('setup-next').focus();
+}
+function stepSetup(delta) {
+  if (setup.step + delta >= SETUP_STEPS.length) { endSetup(true); return; }
+  setup.step = Math.max(0, setup.step + delta);
+  renderSetup();
+  $('setup-body').scrollTop = 0;
+}
+$('setup').addEventListener('submit', (ev) => { ev.preventDefault(); stepSetup(1); });
+$('setup-back').addEventListener('click', () => stepSetup(-1));
+$('setup-skip').addEventListener('click', () => endSetup(false));
+$('settings-setup').addEventListener('click', () => { closeSettings(); openSetup(false); });
+
+const suIntro = (text) => el('p', { class: 's-intro', text });
+// One choice of a list: a radio button or a checkbox, with a note and a green tag.
+function suOption(type, name, label, value, onchange, sub, tag) {
+  return el('label', null,
+    el('input', { type, name, checked: value, onchange: (ev) => onchange(ev.target.checked) }),
+    el('span', { text: label }), el('span', { class: 'sub', text: sub || '' }), tag ? el('span', { class: 'tag', text: tag }) : null);
+}
+
+function suWelcome() {
+  const part = (name, text) => [el('dt', { text: name }), el('dd', { text })];
+  return [
+    suIntro('A terminal is a window where you type commands. This one also keeps the things you use around it: your projects, git, servers and AI tools.'),
+    el('dl', { class: 'su-parts' },
+      ...part('Tabs', 'Along the top. Each one is a terminal in its own folder, and they come back when you reopen the app.'),
+      ...part('Panes', 'Split a tab to see several terminals side by side.'),
+      ...part('Commands', 'The search button at the top: type to find any action, project or server.'),
+      ...part('Side panels', 'At the top right. Ports shows what is running, SSH your servers, Projects your folders, and Git your changes. Files appears when you are in a git repo.'),
+      ...part('Tool buttons', 'Start an AI tool or your own programs in the folder you are in.')),
+    el('h2', { text: 'Next, a few choices to set it up' }),
+    suIntro('It takes about a minute, and you can change everything later in Settings.'),
+  ];
+}
+
+function suLook() {
+  const d = draft;
+  const themes = [['dark', 'Dark'], ['light', 'Light'], ['system', 'Same as the system']];
+  const show = () => {
+    const name = themeName(d.theme);
+    document.documentElement.dataset.theme = name;
+    document.documentElement.style.setProperty('--bg', (cfg.colors || {}).background || THEMES[name].background);
+  };
+  return [el('div', { class: 's-grid' },
+    ...field('Theme', select(d.theme, themes, (v) => { d.theme = v; show(); })),
+    ...field('Font size', el('input', { type: 'number', min: 6, max: 40, value: d.fontSize, oninput: (ev) => { d.fontSize = Number(ev.target.value) || 13; fontPreview(); } })),
+    ...fontField(d))];
+}
+
+function suShell() {
+  const d = draft;
+  const about = (p) => (p.distro ? 'Linux inside Windows (WSL)' : p.id === 'powershell' ? 'The usual Windows shell' : p.id === 'cmd' ? 'The classic Windows one' : '');
+  const pick = (p) => {
+    d.defaultProfile = p.id;
+    loadSetupInfo();
+    useFoundTools();
+    renderSetup();
+    $('setup-body').querySelector('input:checked').focus();   // the arrow keys go on
+  };
+  const now = setupProfile();
+  const posix = (profile(now) || {}).kind === 'posix';
+  const many = boot.profiles.length > 1;
+  return [
+    suIntro(many ? 'The shell is the program that runs what you type. New tabs open this one; the arrow next to + opens any other.'
+      : `The shell is the program that runs what you type. New tabs open ${boot.profiles[0] ? boot.profiles[0].name : 'your shell'}.`),
+    many ? el('div', { class: 'su-options', role: 'radiogroup', 'aria-label': 'Default shell' },
+      ...boot.profiles.map((p) => suOption('radio', 'su-shell', p.name, p.id === now, () => pick(p), about(p)))) : null,
+    boot.platform === 'windows' && !boot.profiles.some((p) => p.distro)
+      ? el('p', { class: 's-intro', style: 'margin-top: 12px' }, 'To use Linux too, run ', el('code', { text: 'wsl --install' }), ' in PowerShell and restart the computer.') : null,
+    el('div', { class: 'su-checks' },
+      posix ? el('div', { class: 's-field' }, check('Use my own shell settings', d.loadUserRc, (v) => { d.loadUserRc = v; }),
+        el('span', { class: 'help', text: 'Reads your ~/.zshrc or ~/.bashrc (PATH, aliases). ruben-term never changes those files.' })) : null,
+      check('Reopen my tabs when the app starts', d.restoreTabs, (v) => { d.restoreTabs = v; }),
+      check('Copy text as soon as I select it', d.copyOnSelect, (v) => { d.copyOnSelect = v; })),
+  ].filter(Boolean);
+}
+
+function suProjects() {
+  const found = el('div', { id: 'setup-folders' });
+  fillSetupFolders(found);
+  return [...sProjects(), found];
+}
+function fillSetupFolders(box = $('setup-folders')) {
+  if (!box || !setup) return;
+  const info = setup.info.get(setupProfile());
+  if (!info) { box.replaceChildren(el('p', { class: 's-empty', text: 'Looking for folders with git repos…' })); return; }
+  const list = info.folders.filter((f) => !draft.projectRoots.includes(f.path));
+  box.replaceChildren(...(list.length ? [el('h2', { text: 'Found on this computer' }),
+    el('div', { class: 's-actions', style: 'flex-wrap: wrap' }, ...list.map((f) => el('button', {
+      type: 'button', class: 'btn small', text: `+ ${f.path} (${f.repos} ${f.repos === 1 ? 'repo' : 'repos'})`,
+      onclick: () => { draft.projectRoots.push(f.path); renderSetup(); },
+    })))] : []));
+}
+
+function suAI() {
+  const a = draft.ai;
+  const info = setup.info.get(setupProfile());
+  const has = (cmd) => a.tools.some((l) => progName(l.command || '') === cmd);
+  const list = el('fieldset', { disabled: !a.enabled },
+    el('div', { class: 'su-options two' }, ...AI_PRESETS.map(([name, command]) => suOption('checkbox', 'su-ai', name, has(command), (on) => {
+      setup.touchedAI = true;
+      if (on) a.tools.push({ name, command });
+      else a.tools = a.tools.filter((l) => progName(l.command || '') !== command);
+    }, '', info && info.tools.includes(command) ? 'installed' : ''))),
+    el('p', { class: 's-intro', style: 'margin-top: 12px', text: info ? 'ruben-term does not install these tools: one without the “installed” mark has to be installed first.' : 'Looking for the ones you have installed…' }));
+  return [
+    suIntro('Command-line assistants that work in your project’s folder. The ones you choose get a button at the top and a place in the Commands search.'),
+    check('Use AI tools', a.enabled, (v) => { setup.touchedAI = true; a.enabled = v; list.disabled = !v; }),
+    list,
+  ];
+}
+
+function suKeys() {
+  const rows = [['palette', 'Find any command, project or server'], ['new', 'New tab'], ['splitRight', 'Split the pane'], ['close', 'Close the pane'],
+    ['projects', 'Projects panel'], ['git', 'Git panel'], ['copy', 'Copy'], ['paste', 'Paste'], ['config', 'Settings'], ['keys', 'Every shortcut']];
+  return [
+    suIntro('If you only remember one, make it the first: everything else can be found from there.'),
+    el('div', null, ...rows.filter(([a]) => keyText(a)).map(([a, what]) => el('div', { class: 'keys-row' },
+      el('span', { class: 'what', text: what }), el('span', { class: 'combos' }, el('kbd', { text: keyText(a) }))))),
+    el('p', { class: 's-intro', style: 'margin: 14px 0 0' }, 'To stop a program that is running, press ', el('kbd', { text: 'Ctrl+C' }),
+      '. To see this guide again, search for “Welcome guide” in Commands.'),
+  ];
+}
 
 // ───────────────────────── updates ─────────────────────────
 
@@ -4244,6 +4468,7 @@ async function installUpdate() {
   applyLook();
   if (boot.configError) toast(`config.json: ${boot.configError}\nUsing the defaults.`);
   await document.fonts.ready.catch(() => {});
+  if (!cfg.setupDone && !boot.autorun) await openSetup(true);   // before the first tab, so it uses what you chose
   if (!(cfg.restoreTabs && await restoreSession())) openTab({});
   restoring = false;
   saveSoon();

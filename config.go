@@ -17,6 +17,8 @@ type Launcher struct {
 
 // Config is the user's config.json. Missing keys keep their default.
 type Config struct {
+	// SetupDone is false in a new install, until its welcome guide ends.
+	SetupDone      bool              `json:"setupDone"`
 	FontFamily     string            `json:"fontFamily"`
 	FontSize       int               `json:"fontSize"`
 	LineHeight     float64           `json:"lineHeight"`
@@ -162,14 +164,22 @@ func loadConfig() (Config, error) {
 		return cfg, os.WriteFile(configPath(), append(out, '\n'), 0o644)
 	}
 	if err != nil {
+		cfg.SetupDone = true
 		return cfg, err
 	}
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		return defaultConfig(), err
+		cfg = defaultConfig()
+		cfg.SetupDone = true // the guide would write over the file
+		return cfg, err
 	}
 	var keys map[string]json.RawMessage
-	if json.Unmarshal(data, &keys) == nil && keys["ai"] == nil {
-		cfg = moveAILaunchers(cfg)
+	if json.Unmarshal(data, &keys) == nil {
+		if keys["ai"] == nil {
+			cfg = moveAILaunchers(cfg)
+		}
+		if keys["setupDone"] == nil {
+			cfg.SetupDone = true // a file from before the guide: not a new install
+		}
 	}
 	return normalize(cfg), nil
 }

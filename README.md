@@ -96,6 +96,11 @@ You can open it with `Ctrl+,` or the gear icon.
 **The usual terminal features** are there too: find in scrollback, clickable links,
 zoom, light and dark themes, and a dot on any tab that wants your attention.
 
+**Welcome guide.** The first time you open ruben-term, a short guide explains the window
+and helps you choose the theme, font, shell, project folders and AI tools. It finds the
+AI tools you have installed and the folders with git repos, so there is little to type.
+You can skip it, and open it again from the palette (*Welcome guide*) or from Settings.
+
 ## Main shortcuts
 
 | | Windows | macOS |

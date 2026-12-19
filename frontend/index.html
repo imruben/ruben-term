@@ -138,11 +138,29 @@
       <footer class="settings-foot">
         <button type="button" id="settings-file" class="link" title="Open config.json in your editor">config.json</button>
         <button type="button" id="settings-version" class="version" title="Check for updates"></button>
+        <button type="button" id="settings-setup" class="version" title="See the welcome guide again">Welcome guide</button>
         <span class="grow"></span>
         <button type="button" id="settings-cancel" class="btn">Cancel</button>
         <button type="button" id="settings-save" class="btn primary">Save</button>
       </footer>
     </div>
+  </div>
+
+  <!-- the welcome guide of a new install: openSetup() in app.js -->
+  <div id="setup" hidden>
+    <form class="setup-box" role="dialog" aria-modal="true" aria-labelledby="setup-title">
+      <header class="setup-head">
+        <h1 id="setup-title" tabindex="-1"></h1>
+        <span id="setup-count"></span>
+      </header>
+      <div id="setup-body"></div>
+      <footer class="settings-foot">
+        <button type="button" id="setup-skip" class="link"></button>
+        <span class="grow"></span>
+        <button type="button" id="setup-back" class="btn">Back</button>
+        <button type="submit" id="setup-next" class="btn primary"></button>
+      </footer>
+    </form>
   </div>
 
   <!-- questions and small forms (git: push, tags, releases) -->
