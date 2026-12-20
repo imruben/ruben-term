@@ -57,6 +57,10 @@ func (a *App) CopilotUsage(profileID string) (CopilotUsage, error) {
 	if err != nil {
 		return CopilotUsage{}, err
 	}
+	// Before the time limit starts: a stopped WSL has to boot first.
+	if err := e.prepare(); err != nil {
+		return CopilotUsage{}, err
+	}
 	ctx, cancel := context.WithTimeout(a.ctx, 20*time.Second)
 	defer cancel()
 	out, err := e.tool(ctx, "~", "gh", "api", "/copilot_internal/user")

@@ -4238,16 +4238,23 @@ $('settings-version').addEventListener('click', () => checkUpdate(true));
 const COPILOT_PAGE = 'https://github.com/settings/copilot/features';
 function copilotOn() { return !!cfg.copilot && aiOn(); }
 let copilot = null, copilotAt = 0, copilotBusy = false, copilotTimer = 0;
+// A pill that could not load as the app starts (WSL or its network still starting, a
+// login not renewed yet) tries again after these waits, then goes with its 10-minute timer.
+const USAGE_RETRIES = [5000, 15000, 30000, 60000, 120000];
+let copilotTries = 0, copilotRetry = 0, claudeTries = 0, claudeRetry = 0;
 const fmtNum = (n) => Math.round(n).toLocaleString();
 
 async function refreshCopilot(force) {
   if (!copilotOn() || copilotBusy || (!force && Date.now() - copilotAt < 60000)) return;
+  clearTimeout(copilotRetry);
   copilotBusy = true;
   renderCopilot();
   try {
     copilot = await api.CopilotUsage(boot.defaultProfile);
   } catch (err) {
-    if (force) toast(`Copilot usage: ${err}`);
+    const wait = copilot ? 0 : USAGE_RETRIES[copilotTries++];
+    if (wait) copilotRetry = setTimeout(() => refreshCopilot('retry'), wait);
+    if (force && force !== 'retry') toast(`Copilot usage: ${err}`);
     copilot = null;
   }
   copilotAt = Date.now();
@@ -4256,6 +4263,8 @@ async function refreshCopilot(force) {
 }
 function restartCopilotTimer() {
   clearInterval(copilotTimer);
+  clearTimeout(copilotRetry);
+  copilotTries = 0;
   if (!copilotOn()) { copilot = null; renderCopilot(); return; }
   copilotTimer = setInterval(() => refreshCopilot(true), 10 * 60000);
   refreshCopilot(false);
@@ -4356,6 +4365,7 @@ let claude = null, claudeAt = 0, claudeBusy = false, claudeTimer = 0;
 
 async function refreshClaude(force) {
   if (!claudeOn() || claudeBusy || (!force && Date.now() - claudeAt < 60000)) return;
+  clearTimeout(claudeRetry);
   claudeBusy = true;
   renderClaude();
   try {
@@ -4364,6 +4374,9 @@ async function refreshClaude(force) {
     if (force === 'asked') toast(`Claude usage: ${err}`);
     // A login problem hides the pill; anything else (rate limits, network) keeps the last numbers.
     if (/log|refused/i.test(String(err))) claude = null;
+    // Asking again soon only makes a rate limit last longer.
+    const wait = claude || /limiting/.test(String(err)) ? 0 : USAGE_RETRIES[claudeTries++];
+    if (wait) claudeRetry = setTimeout(() => refreshClaude('retry'), wait);
   }
   claudeAt = Date.now();
   claudeBusy = false;
@@ -4371,6 +4384,8 @@ async function refreshClaude(force) {
 }
 function restartClaudeTimer() {
   clearInterval(claudeTimer);
+  clearTimeout(claudeRetry);
+  claudeTries = 0;
   if (!claudeOn()) { claude = null; renderClaude(); return; }
   claudeTimer = setInterval(() => refreshClaude(true), 10 * 60000);
   refreshClaude(false);

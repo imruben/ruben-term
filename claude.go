@@ -91,6 +91,9 @@ func (e *environment) readClaudeCreds(ctx context.Context) ([]byte, error) {
 	}
 	if e.scripted() {
 		out, err := e.run(ctx, `cat "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json" 2>/dev/null || exit 3`)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		if err != nil {
 			return nil, errors.New("Claude Code is not logged in here")
 		}
@@ -117,6 +120,10 @@ func (e *environment) readClaudeCreds(ctx context.Context) ([]byte, error) {
 func (a *App) ClaudeUsage(profileID string) (ClaudeUsage, error) {
 	e, err := a.env(profileID)
 	if err != nil {
+		return ClaudeUsage{}, err
+	}
+	// Before the time limit starts: a stopped WSL has to boot first.
+	if err := e.prepare(); err != nil {
 		return ClaudeUsage{}, err
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, 20*time.Second)
