@@ -90,7 +90,11 @@ func (a *App) GitCommit(profileID, root, message string, all, amend bool) (strin
 }
 
 func (a *App) GitSync(profileID, root, op string) error {
-	e, ctx, cancel, err := a.toolCtx(profileID, remoteTime)
+	limit := remoteTime
+	if op == "autoFetch" {
+		limit = time.Minute // a pull waits for it
+	}
+	e, ctx, cancel, err := a.toolCtx(profileID, limit)
 	if err != nil {
 		return err
 	}

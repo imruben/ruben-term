@@ -210,6 +210,33 @@ func testGitRepo(t *testing.T, viaSh bool) {
 	if err := e.gitSync(ctx, st.Root, "push"); err == nil || !strings.Contains(err.Error(), "no remote") {
 		t.Fatalf("push without a remote: %v", err)
 	}
+
+	// someone else pushes: the app's own fetch sees it, and pull brings it
+	remote, other := t.TempDir(), t.TempDir()
+	git("init", "-q", "--bare", "-b", "main", remote)
+	git("switch", "-q", "main")
+	git("remote", "add", "origin", remote)
+	if err := e.gitSync(ctx, st.Root, "push"); err != nil {
+		t.Fatal(err)
+	}
+	git("clone", "-q", remote, other)
+	git("-C", other, "-c", "user.name=O", "-c", "user.email=o@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "theirs")
+	git("-C", other, "push", "-q")
+	if st, _ = e.gitStatus(ctx, dir); st.Behind != 0 {
+		t.Fatalf("behind before a fetch: %+v", st)
+	}
+	if err := e.gitSync(ctx, st.Root, "autoFetch"); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ = e.gitStatus(ctx, dir); st.Behind != 1 {
+		t.Fatalf("behind after a fetch: %+v", st)
+	}
+	if err := e.gitSync(ctx, st.Root, "pull"); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ = e.gitStatus(ctx, dir); st.Behind != 0 {
+		t.Fatalf("behind after a pull: %+v", st)
+	}
 }
 
 func TestParseFiles(t *testing.T) {

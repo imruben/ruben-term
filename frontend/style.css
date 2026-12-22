@@ -758,6 +758,8 @@ kbd {
 @keyframes bump { 0% { background: color-mix(in srgb, var(--accent) 38%, transparent); } }
 .fl-next { flex: none; display: flex; align-items: center; gap: 4px; }
 .fl-next .btn { display: flex; align-items: center; gap: 7px; height: 26px; }
+.fl-pull { border-color: var(--accent); font-weight: 600; }
+.fl-pull svg { color: var(--accent); }
 .fl-next .btn:disabled { opacity: 1; background: var(--hover); border-color: var(--line); color: var(--fg); font-weight: 400; }
 .fl-next .icon-btn { width: 26px; }
 #flow .fl-next .icon-btn svg { stroke-width: 2.2; }

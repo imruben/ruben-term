@@ -472,7 +472,19 @@ func (e *environment) remote(ctx context.Context, root string) (string, error) {
 	return names[0], nil
 }
 
-// gitSync is push, pull, fetch, sync (pull then push), pushTags or fetchTags.
+// quietFetch are the options of the fetch the app does by itself: it fails instead of
+// opening a window to log in or waiting for an ssh password.
+func (e *environment) quietFetch(ctx context.Context, root string) []string {
+	args := []string{"-c", "credential.interactive=false"}
+	own, _ := e.git(ctx, root, "config", "core.sshCommand")
+	if strings.TrimSpace(own) == "" && (e.scripted() || os.Getenv("GIT_SSH") == "") {
+		args = append(args, "-c", "core.sshCommand=ssh -o BatchMode=yes")
+	}
+	return append(args, "fetch", "--quiet")
+}
+
+// gitSync is push, pull, fetch, autoFetch (by the app, not asked for), sync (pull then
+// push), pushTags or fetchTags.
 func (e *environment) gitSync(ctx context.Context, root, op string) error {
 	switch op {
 	case "pull":
@@ -480,6 +492,9 @@ func (e *environment) gitSync(ctx context.Context, root, op string) error {
 		return err
 	case "fetch":
 		_, err := e.git(ctx, root, "fetch", "--prune")
+		return err
+	case "autoFetch":
+		_, err := e.git(ctx, root, e.quietFetch(ctx, root)...)
 		return err
 	case "fetchTags":
 		_, err := e.git(ctx, root, "fetch", "--tags", "--force")

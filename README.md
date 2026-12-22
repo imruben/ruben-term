@@ -43,7 +43,11 @@ AI tool, work.
   create another.
 - **Changes** says how many files changed and how many lines. Rest the mouse on it to see
   which ones; click it to open them in a window.
-- **Push** says how many commits wait to be pushed or pulled.
+- **Push** says how many commits wait to be pushed or pulled, or that you are up to date. The
+  app looks for new commits every 3 minutes (it only fetches; your files do not change).
+  Change how often, or turn it off, in Settings → Git.
+- When your branch is behind, a **Pull** button shows at the right, even while you have
+  changes to commit.
 - **Actions** follows the GitHub Actions of your last push, wherever you pushed from. Click
   it to see each job and its steps live, cancel it or run it again. A message tells you when
   they end, even if you moved to another project.

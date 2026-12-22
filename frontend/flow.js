@@ -7,6 +7,7 @@
 const flow = {
   ci: new Map(),       // repo (repoKey) → what is known of its Actions, see ciOf()
   seen: new Map(),     // repo → its last status, to notice what changed
+  fetch: new Map(),    // repo → when the app last looked for commits to pull, see fetchOf()
   sig: '',             // what the bar shows now: it is drawn again only when this changes
   peekTimer: 0,
   win: { all: false, open: new Map(), sig: '' },   // the Actions window; open: run id → unfolded
@@ -20,6 +21,32 @@ function ciOf(key) {
   // runs: of the branch, newest first · watch: a push whose runs are followed to the end
   if (!flow.ci.has(key)) flow.ci.set(key, { runs: null, all: null, jobs: new Map(), at: 0, busy: false, branch: '', watch: null });
   return flow.ci.get(key);
+}
+
+// ───────────────────────── commits to pull ─────────────────────────
+
+function fetchOf(key) {
+  // running: the fetch going on now · at: the last try · ok: when it worked · err: why not
+  if (!flow.fetch.has(key)) flow.fetch.set(key, { running: null, at: 0, ok: false, err: '' });
+  return flow.fetch.get(key);
+}
+
+// Fetches now and then while you use the app, so "to pull" is true without asking.
+function fetchTick() {
+  const st = git.st;
+  if (!(cfg.git.fetchEvery > 0) || !document.hasFocus() || !st || !st.repo || !st.branch || !st.upstream || flowStale() || gitDoing()) return;
+  const key = repoKey();
+  const f = fetchOf(key);
+  if (f.running || Date.now() - f.at < cfg.git.fetchEvery * 60000) return;
+  f.at = Date.now();
+  f.running = api.GitSync(git.pid, st.root, 'autoFetch').then(() => { f.ok = true; f.err = ''; }, (err) => {
+    f.ok = false;
+    f.err = String(err && err.message ? err.message : err);
+  }).then(() => {
+    f.running = null;
+    f.at = Date.now();
+    if (repoKey() === key) refreshGit();
+  });
 }
 
 // ───────────────────────── the bar ─────────────────────────
@@ -61,6 +88,7 @@ function flowModel() {
     files: st.files.length, conflicts, staged: st.files.filter(isStaged).length,
     add: st.files.reduce((n, f) => n + f.add, 0), del: st.files.reduce((n, f) => n + f.del, 0),
     remote: st.hasRemote, upstream: st.upstream, ahead: st.ahead, behind: st.behind, detached: !st.branch,
+    fetched: fetchOf(repoKey()).ok, fetchErr: fetchOf(repoKey()).err,
     ci: ciModel(st, info), ai: aiOn(), run: runModel(),
   };
   m.next = nextStep(m);
@@ -98,6 +126,7 @@ function nextStep(m) {
   return null;
 }
 const NEXT_TITLE = {
+  pull: 'Bring the new commits of the remote to your branch (git pull)',
   claude: 'Claude writes the message and commits. You can undo it.',
   conflicts: 'Opens Claude in a new tab, asked to solve the conflicts',
   ci: 'Opens Claude in a new tab, asked to read the log and fix it',
@@ -173,9 +202,13 @@ function drawFlow(m) {
   const add = (stop) => path.append(el('i', { class: 'fl-line' }), stop);
   if (m.remote && !m.detached) {
     const both = [m.behind ? `${m.behind} to pull` : '', m.ahead ? `${m.ahead} to push` : ''].filter(Boolean).join(' · ');
-    add(station('push', !m.upstream || both ? 'todo' : 'done', m.upstream ? `${m.branch} → ${m.upstream}` : 'This branch is only on this computer', menuBtn(pushMenu),
-      el('span', { text: !m.upstream ? 'Not published' : both || 'Pushed' })));
-    path.lastChild.dataset.menu = '';
+    const stop = station('push', !m.upstream || both ? 'todo' : 'done', '', menuBtn(pushMenu),
+      el('span', { text: !m.upstream ? 'Not published' : both || (m.fetched ? 'Up to date' : 'Pushed') }));
+    stop.dataset.menu = '';
+    const says = () => { stop.title = syncTitle(m); };   // it has a time: written when you look
+    says();
+    stop.addEventListener('pointerenter', says);
+    add(stop);
   }
   if (m.ci) {
     const s = { ok: 'done', off: 'idle', skip: 'idle' }[m.ci.state] || m.ci.state;
@@ -188,6 +221,11 @@ function drawFlow(m) {
   }
 
   const next = el('div', { class: 'fl-next' });
+  // behind, but something else is the next step: pulling stays one click away
+  if (m.behind && !m.conflicts && !m.doing && !(m.next && (m.next.id === 'pull' || m.next.id === 'sync'))) {
+    next.append(el('button', { type: 'button', class: 'btn fl-pull', 'data-k': 'pull', title: `${plural(m.behind, 'new commit')} on ${m.upstream}\n${NEXT_TITLE.pull}`, onclick: () => gitSync('pull') },
+      icon(ICON.down), el('span', { text: `Pull ${m.behind}` })));
+  }
   if (m.next) {
     const b = el('button', { type: 'button', class: 'btn primary', 'data-k': 'next', title: NEXT_TITLE[m.next.id] || '', disabled: m.next.id === 'busy', onclick: () => takeNext(m.next.id) });
     if (m.next.id === 'busy') b.append(el('span', { class: 'run-st run' }));
@@ -196,6 +234,14 @@ function drawFlow(m) {
   }
   next.append(el('button', { type: 'button', class: 'icon-btn', 'data-k': 'more', 'data-menu': true, title: 'More', 'aria-label': 'More git commands', onclick: menuBtn(flowMenu) }, icon('M3.5 8h.01M8 8h.01M12.5 8h.01')));
   return [where, m.run ? drawRun(m.run) : null, path, next].filter(Boolean);
+}
+
+function syncTitle(m) {
+  if (!m.upstream) return 'This branch is only on this computer';
+  const f = fetchOf(repoKey());
+  const when = ago(new Date(f.at).toISOString());
+  const looked = f.err ? `Could not look for new commits: ${f.err}` : f.ok ? `Looked for new commits ${when === 'now' ? 'just now' : when}` : 'As of the last fetch';
+  return `${m.branch} → ${m.upstream}\n${looked}`;
 }
 
 function pushMenu(anchor) {
@@ -538,6 +584,7 @@ function setupFlow() {
   $('ci-github').addEventListener('click', () => { const i = ghKnown(); if (i && i.ready) api.OpenURL(i.url + '/actions').catch(toast); });
   $('ci').addEventListener('mousedown', (ev) => { if (ev.target === $('ci')) closeCI(); });
   setInterval(flowTick, 1500);
+  setInterval(fetchTick, 1500);
   setInterval(tickCI, 1000);
   renderFlow();
 }

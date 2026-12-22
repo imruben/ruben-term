@@ -2653,7 +2653,9 @@ async function gitSync(op, { where, asked } = {}) {
   }
   setDoing(key, op);
   try {
+    await fetchOf(key).running;   // two at once would fight for git's locks
     await api.GitSync(pid, root, op);
+    if (op === 'fetch' || op === 'pull' || op === 'sync') Object.assign(fetchOf(key), { at: Date.now(), ok: true, err: '' });
     if (op === 'push' || op === 'sync') api.GitStatus(pid, root).then((now) => watchPush(pid, now)).catch(() => {});
     toast({ push: 'Pushed', pull: 'Pulled', fetch: 'Fetched', sync: 'Synced', pushTags: 'Tags pushed', fetchTags: 'Tags fetched' }[op], true);
   } catch (err) {
@@ -4096,6 +4098,7 @@ function sGit() {
       ...field('Diff', select(g.diffStyle, [['split', 'Side by side'], ['inline', 'One column']], (v) => { g.diffStyle = v; })),
       ...field('Side panel width', num(g.panelWidth, 280, 2000, 20, (v) => { g.panelWidth = v || 520; }), 'In pixels. You can also drag the left edge of the panel.'),
       ...field('Look for changes', num(g.refresh, 0, 3600, 1, (v) => { g.refresh = Math.max(0, v || 0); }), 'Every this many seconds; 0: only when a command ends or you switch panes.'),
+      ...field('Look for commits to pull', num(g.fetchEvery, 0, 1440, 1, (v) => { g.fetchEvery = Math.max(0, v || 0); }), 'Every this many minutes (git fetch, which does not change your files); 0: only when you ask.'),
       el('span'), el('div', { class: 's-field' }, check('Commit all when nothing is staged', g.smartCommit, (v) => { g.smartCommit = v; }),
         el('span', { class: 'help', text: 'Like VS Code: Commit stages every change first.' })),
       el('span'), check('Ask before push and sync', g.confirmPush, (v) => { g.confirmPush = v; }),

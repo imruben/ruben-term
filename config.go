@@ -87,6 +87,9 @@ type GitSettings struct {
 	// Refresh is how often the panel looks for changes, in seconds (0: only when asked,
 	// and when the pane's folder changes).
 	Refresh int `json:"refresh"`
+	// FetchEvery is how often the app asks the remote for new commits, in minutes (0:
+	// never). It only fetches: your files do not change.
+	FetchEvery int `json:"fetchEvery"`
 	// SmartCommit commits everything when nothing is staged.
 	SmartCommit bool `json:"smartCommit"`
 	// ConfirmPush asks before push and sync.
@@ -136,7 +139,7 @@ func defaultConfig() Config {
 			},
 		},
 		Git: GitSettings{
-			Bar: true, ClaudeModel: "haiku", View: "window", DiffStyle: "split", Refresh: 5, SmartCommit: true,
+			Bar: true, ClaudeModel: "haiku", View: "window", DiffStyle: "split", Refresh: 5, FetchEvery: 3, SmartCommit: true,
 			ConfirmPush: true, GitHub: true, WordWrap: false, FocusChanges: true, PanelWidth: 520,
 		},
 		Shortcuts: map[string]string{},
@@ -255,6 +258,9 @@ func normalize(cfg Config) Config {
 	}
 	if cfg.Git.Refresh < 0 || cfg.Git.Refresh > 3600 {
 		cfg.Git.Refresh = def.Git.Refresh
+	}
+	if cfg.Git.FetchEvery < 0 || cfg.Git.FetchEvery > 1440 {
+		cfg.Git.FetchEvery = def.Git.FetchEvery
 	}
 	if cfg.Git.PanelWidth < 280 || cfg.Git.PanelWidth > 2000 {
 		cfg.Git.PanelWidth = def.Git.PanelWidth
