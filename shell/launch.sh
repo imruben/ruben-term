@@ -43,6 +43,10 @@ case ${sh##*/} in
     exec "$sh" --rcfile "$RT/bash/bashrc" -i
     ;;
   *)
+    if [ -n "$RUBEN_TERM_ONCE" ]; then   # the Run button: one command and no shell after it
+      unset RUBEN_TERM_ONCE
+      exec "$sh" -l -c "exec $RUBEN_TERM_RUN"
+    fi
     exec "$sh" -l
     ;;
 esac

@@ -191,8 +191,9 @@ type spawnSpec struct {
 }
 
 // spawn says how to start a tab: in folder cwd (of the environment), running `run`
-// first when a launcher asked for it.
-func (e *environment) spawn(cwd, run, typed string, loadUserRc bool) (spawnSpec, error) {
+// first when a launcher asked for it. once: there is no shell after it, the session ends
+// with the command and has its exit code.
+func (e *environment) spawn(cwd, run, typed string, once, loadUserRc bool) (spawnSpec, error) {
 	if err := e.prepare(); err != nil {
 		return spawnSpec{}, err
 	}
@@ -210,6 +211,9 @@ func (e *environment) spawn(cwd, run, typed string, loadUserRc bool) (spawnSpec,
 			spec.path = lookPath("cmd.exe")
 			if run != "" {
 				spec.args = []string{"/K", run}
+				if once {
+					spec.args[0] = "/C"
+				}
 			}
 			return spec, nil
 		}
@@ -218,7 +222,9 @@ func (e *environment) spawn(cwd, run, typed string, loadUserRc bool) (spawnSpec,
 			spec.path = lookPath("powershell.exe")
 		}
 		spec.args = []string{"-NoLogo"}
-		if run != "" {
+		if run != "" && once {
+			spec.args = append(spec.args, "-Command", run+"; exit $LASTEXITCODE")
+		} else if run != "" {
 			spec.args = append(spec.args, "-NoExit", "-Command", run)
 		}
 		if spec.path == "" {
@@ -227,9 +233,13 @@ func (e *environment) spawn(cwd, run, typed string, loadUserRc bool) (spawnSpec,
 		return spec, nil
 	}
 
-	passed := []string{"RUBEN_TERM_CWD", "RUBEN_TERM_RUN", "RUBEN_TERM_TYPE", "RUBEN_TERM_INHERIT"}
+	passed := []string{"RUBEN_TERM_CWD", "RUBEN_TERM_RUN", "RUBEN_TERM_ONCE", "RUBEN_TERM_TYPE", "RUBEN_TERM_INHERIT"}
 	set("RUBEN_TERM_CWD", cwd)
 	set("RUBEN_TERM_RUN", run)
+	set("RUBEN_TERM_ONCE", "")
+	if once {
+		set("RUBEN_TERM_ONCE", "1")
+	}
 	set("RUBEN_TERM_TYPE", typed)
 	if loadUserRc {
 		set("RUBEN_TERM_INHERIT", "1")

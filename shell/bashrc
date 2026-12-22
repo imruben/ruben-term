@@ -22,6 +22,11 @@ _rt_prompt() {
   if [ -n "$RUBEN_TERM_RUN" ]; then      # a launcher opened this tab: run it once
     local cmd=$RUBEN_TERM_RUN
     unset RUBEN_TERM_RUN
+    if [ -n "$RUBEN_TERM_ONCE" ]; then   # the Run button: no shell after it
+      unset RUBEN_TERM_ONCE
+      eval "exec $cmd"
+      exit 127
+    fi
     history -s -- "$cmd"
     eval "$cmd"
   fi

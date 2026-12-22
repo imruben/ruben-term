@@ -55,6 +55,11 @@
         <button type="submit" id="find-next" class="icon-btn" title="Next (Enter)" aria-label="Next"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6.5l4 4 4-4"/></svg></button>
         <button type="button" id="find-close" class="icon-btn" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
       </form>
+      <!-- the output of a make target: renderDrawer() in run.js -->
+      <div id="drawer" role="region" aria-label="Output">
+        <div id="drawer-head"></div>
+        <div id="runs"></div>
+      </div>
     </section>
     <div id="git-shade" hidden></div>
     <aside id="panel" hidden>
@@ -224,6 +229,7 @@
   <script src="vendor/addon-serialize.js"></script>
   <script src="vendor/codemirror.js"></script>
   <script src="flow.js"></script>
+  <script src="run.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

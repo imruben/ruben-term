@@ -122,7 +122,7 @@ function applyLook() {
   document.documentElement.dataset.theme = themeName();
   const theme = termTheme();
   document.documentElement.style.setProperty('--bg', theme.background);
-  for (const p of allPanes()) {
+  for (const p of [...allPanes(), ...jobPanes()]) {
     p.term.options.theme = theme;
     p.term.options.fontFamily = cfg.fontFamily;
     p.term.options.fontSize = fontSize;
@@ -222,7 +222,11 @@ async function startPane(p, opts) {
   term.attachCustomKeyEventHandler((ev) => onTermKey(p, ev));
   term.onData((data) => {
     if (p.dead) { closePane(p); return; }
-    if (p.id) { p.sentInput = true; api.Write(p.id, data); }
+    if (p.id) {
+      p.sentInput = true;
+      if (p.job && data === '\x03') p.job.stopAsked = Date.now();
+      api.Write(p.id, data);
+    }
   });
   term.onBinary((data) => { if (p.id) { p.sentInput = true; api.WriteBinary(p.id, btoa(data)); } });
   term.onResize(({ cols, rows }) => { if (p.id) api.Resize(p.id, cols, rows); });
@@ -317,7 +321,8 @@ async function startShell(p, opts) {
   p.release = release;
   p.unacked = 0;
   try {
-    const id = await api.NewSession(p.profileId, opts.cwd || '', opts.run || '', opts.typed || '', term.cols, term.rows);
+    const id = p.job ? await api.MakeRun(p.profileId, p.job.root, p.job.target, term.cols, term.rows)
+      : await api.NewSession(p.profileId, opts.cwd || '', opts.run || '', opts.typed || '', term.cols, term.rows);
     if (p.gone) { api.CloseSession(id); early.delete(id); exited.delete(id); return; }   // closed while it was starting
     p.id = id;
     bySession.set(id, p);
@@ -337,7 +342,7 @@ async function startShell(p, opts) {
     // A shell that says nothing at all for a long time is stuck (WSL that was still
     // starting): offer to start it again.
     setTimeout(() => {
-      if (p.id !== id || p.heard || p.gone) return;
+      if (p.id !== id || p.heard || p.gone || p.job) return;   // a make target may be quiet
       if (p.profileId.startsWith('wsl:') && canRetry(p)) {
         p.retried = true;
         restartShell(p);
@@ -349,6 +354,11 @@ async function startShell(p, opts) {
       p.el.append(p.retryButton);
     }, 20000);
   } catch (err) {
+    if (p.job) {
+      term.write('\x1b[2K\r\x1b[31m' + String(err && err.message ? err.message : err).replace(/\n/g, '\r\n') + '\x1b[0m');
+      jobEnded(p, 1);
+      return;
+    }
     p.dead = true;
     term.write('\x1b[2K\r\x1b[31m' + String(err && err.message ? err.message : err).replace(/\n/g, '\r\n') +
       '\x1b[0m\r\n\x1b[2mpress a key to close\x1b[0m');
@@ -485,6 +495,7 @@ function gutter() {
 
 function closePane(p) {
   if (p.gone) return;
+  if (p.job) forgetJob(p.job);
   const tab = p.tab;
   p.gone = true;
   p.release?.();
@@ -701,14 +712,8 @@ function renamePane(p) {
 }
 const nameBox = () => el('span', { class: 'names' }, el('span', { class: 'title' }), el('span', { class: 'where' }));
 
-// Opens a tab. opts: profileId, cwd (a folder of that profile's machine), run (a
-// command to start in it), label (the tab's name until the shell sets a title).
-function openTab(opts) {
-  opts = opts || {};
-  const here = cur();
-  const profileId = opts.profileId || (here && here.profileId) || boot.defaultProfile;
-  if (!profile(profileId)) { toast('No shell to open'); return null; }
-
+// A tab that is not in the tab bar yet: addTab() puts it there.
+function makeTab(opts) {
   const tab = {
     key: ++seq, panes: [], focused: null, zoomed: null, name: opts.name || '',
     view: el('div', { class: 'tabview' }),
@@ -733,9 +738,24 @@ function openTab(opts) {
   });
   tab.el.addEventListener('auxclick', (ev) => { if (ev.button === 1) closeTab(tab); });
   tab.el.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') activate(tab); });
+  return tab;
+}
+function addTab(tab) {
   $('tabs').append(tab.el);
   $('terms').append(tab.view);
   tabs.push(tab);
+}
+
+// Opens a tab. opts: profileId, cwd (a folder of that profile's machine), run (a
+// command to start in it), label (the tab's name until the shell sets a title).
+function openTab(opts) {
+  opts = opts || {};
+  const here = cur();
+  const profileId = opts.profileId || (here && here.profileId) || boot.defaultProfile;
+  if (!profile(profileId)) { toast('No shell to open'); return null; }
+
+  const tab = makeTab(opts);
+  addTab(tab);
 
   if (opts.layout) {               // a tab of the last run: its panes, splits and sizes
     const root = buildLayout(tab, opts.layout, profileId, opts.screens || {}, opts.savedAt);
@@ -842,6 +862,7 @@ function closeTab(tab) {
   if (i < 0) return;
   tabs.splice(i, 1);
   for (const p of tab.panes.splice(0)) {
+    if (p.job) forgetJob(p.job);
     p.gone = true;
     p.release?.();
     if (p.id) { bySession.delete(p.id); api.CloseSession(p.id); }
@@ -974,6 +995,7 @@ function sessionEnded(p, code) {
   p.retryButton?.remove();
   if (p.id) bySession.delete(p.id);
   p.id = null;
+  if (p.job) { jobEnded(p, code); return; }
   const quick = Date.now() - p.born < 2500;
   // A restored pane whose shell ends as it starts (WSL can fail to start one when a
   // restore starts many at once): try once more before giving up on it.
@@ -1041,6 +1063,8 @@ const SHORTCUTS = [
   { action: 'files',    group: 'Side panels', label: 'Files',                      win: ['Ctrl+Shift+5'],                 mac: ['Ctrl+5'] },
   { action: 'claudeCommit', group: 'Git panel', label: 'Commit with Claude', win: ['Ctrl+Shift+M'], mac: ['Meta+Shift+M'] },
   { action: 'actions',      group: 'Git panel', label: 'GitHub Actions',     win: ['Ctrl+Shift+A'], mac: ['Meta+Shift+A'] },
+  { action: 'runMain',      group: 'Run', label: 'Start / stop the project (make dev)', win: ['Ctrl+Shift+U'], mac: ['Meta+Shift+U'] },
+  { action: 'runOutput',    group: 'Run', label: 'Show / hide its output',              win: ['Ctrl+Shift+Y'], mac: ['Meta+Shift+Y'] },
   { action: 'panel',    group: 'Side panels', label: 'Show / hide the last panel', win: ['Ctrl+Shift+B'],                 mac: ['Meta+B'] },
 
   { action: 'openFile',    group: 'Files', label: 'Open a file by name',     win: ['Ctrl+Shift+O'], mac: ['Meta+O'] },
@@ -1273,6 +1297,8 @@ function run(action) {
     case 'ports': case 'ssh': case 'projects': case 'git': case 'files': showView(view === action ? '' : action); break;
     case 'claudeCommit': if (aiOn()) claudeCommit(); else showView('git'); break;
     case 'actions': if ($('ci').hidden) openCI(); else closeCI(); break;
+    case 'runMain': runMain(); break;
+    case 'runOutput': toggleOutput(); break;
     case 'openFile': openPicker('files'); break;
     case 'searchFiles': openPicker('grep'); break;
     case 'find': openFind(); break;
@@ -1293,6 +1319,11 @@ function run(action) {
 // Keys pressed in a terminal. Returning false keeps xterm from sending them to the shell.
 function onTermKey(p, ev) {
   if (ev.type !== 'keydown') return true;
+  if (p.job && !p.job.moved && drawerKey(p, ev)) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    return false;
+  }
   const action = shortcut(ev);
   if (action) {
     ev.preventDefault();
@@ -1365,6 +1396,7 @@ window.addEventListener('keydown', (ev) => {
       if (git.open) { closeDiff(); return; }
       if (git.wide) { showView(''); return; }
     }
+    if (drawerJob) { closeDrawer(); return; }
     if (!$('find').hidden) closeFind();
     if (ev.target.id === 'projects-filter' && ev.target.value) { ev.target.value = ''; renderProjects(); return; }
     if (cur()) cur().term.focus();
@@ -1473,9 +1505,10 @@ function closeMenu() { $('menu').hidden = true; $('menu').replaceChildren(); }
 function openMenu(anchor, items) {
   const menu = $('menu');
   menu.classList.remove('card');
-  menu.replaceChildren(...items.map((it) => el('button', {
-    role: 'menuitem', text: it.label, onclick: () => { closeMenu(); it.run(); },
-  })));
+  // title: a heading · dot, hint, faint: of the make targets (run.js)
+  menu.replaceChildren(...items.map((it) => (it.title ? el('div', { class: 'menu-title', text: it.title }) : el('button', {
+    role: 'menuitem', class: it.faint ? 'faint' : '', title: it.hint || false, onclick: () => { closeMenu(); it.run(); },
+  }, it.dot ? el('span', { class: 'job-dot ' + it.dot }) : null, el('span', { text: it.label }), it.hint ? el('span', { class: 'hint', text: it.hint }) : null))));
   menu.hidden = false;
   const r = anchor.getBoundingClientRect();
   const up = r.bottom + 4 + menu.offsetHeight > window.innerHeight;     // from the project bar
@@ -3300,7 +3333,7 @@ const EXTRA_KEYS = {
   App: [['Save the settings', ['Ctrl+S'], ['⌘S']]],
 };
 
-const KEY_GROUPS = ['Tools', 'Tabs', 'Panes', 'Side panels', 'Files', 'Git panel', 'Terminal', 'App'];
+const KEY_GROUPS = ['Tools', 'Tabs', 'Panes', 'Side panels', 'Files', 'Git panel', 'Run', 'Terminal', 'App'];
 
 function displayCombos(action) {
   const ks = effectiveCombos(action).map(formatCombo);
@@ -3387,6 +3420,7 @@ function paletteSource() {
   for (const l of cfg.launchers || []) {
     items.push({ kind: 'run', label: l.name, hint: here ? `in ${here}` : l.command, search: l.command, run: () => launch(l) });
   }
+  items.push(...runPalette());
   for (const h of k.ssh || []) {
     items.push({ kind: 'ssh', label: h.name, hint: [h.user, h.hostName].filter(Boolean).join('@'), run: () => ssh(pid, h) });
   }

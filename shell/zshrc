@@ -160,6 +160,12 @@ if [[ -n $RUBEN_TERM_RUN ]]; then
     add-zsh-hook -d precmd _rt_run
     local cmd=$RUBEN_TERM_RUN
     unset RUBEN_TERM_RUN
+    if [[ -n $RUBEN_TERM_ONCE ]]; then # the Run button: no shell after it
+      unset RUBEN_TERM_ONCE
+      _rt_preexec "$cmd"
+      eval "exec $cmd"
+      exit 127
+    fi
     print -s -- "$cmd"                 # in the history: ↑ runs it again
     _rt_preexec "$cmd"
     eval "$cmd"

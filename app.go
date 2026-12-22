@@ -266,6 +266,10 @@ func (a *App) env(profileID string) (*environment, error) {
 // machine; run is a command to start in it (a launcher), empty for a plain shell;
 // typed is a command left at the first prompt, not run (a restored pane).
 func (a *App) NewSession(profileID, cwd, run, typed string, cols, rows int) (string, error) {
+	return a.startSession(profileID, cwd, run, typed, false, cols, rows)
+}
+
+func (a *App) startSession(profileID, cwd, run, typed string, once bool, cols, rows int) (string, error) {
 	e, err := a.env(profileID)
 	if err != nil {
 		return "", err
@@ -273,7 +277,7 @@ func (a *App) NewSession(profileID, cwd, run, typed string, cols, rows int) (str
 	a.mu.Lock()
 	loadRc := a.cfg.LoadUserRc
 	a.mu.Unlock()
-	spec, err := e.spawn(cwd, run, typed, loadRc)
+	spec, err := e.spawn(cwd, run, typed, once, loadRc)
 	if err != nil {
 		return "", err
 	}
