@@ -54,6 +54,18 @@ AI tool, work.
 Actions need the GitHub CLI (`gh`, logged in with `gh auth login`). Settings → Git turns
 the bar off.
 
+**Run button.** When the project has a `Makefile`, the project bar gets a ▶ button that starts
+it (the first of `dev`, `start`, `serve`, `up` or `run`) in the background, without opening a
+pane.
+- While it runs, the button shows its name and a ■ that stops it (like `Ctrl+C`). Click the
+  name to see the output over the terminals; `Esc` hides it and the program keeps running.
+  **Open in a tab** turns it into a normal tab.
+- The arrow lists every target of the `Makefile`, with its description (`target: ## text`),
+  and those of a `Makefile.custom` if there is one. They are in the command palette too.
+- A message tells you when a target ends or fails. Names like `release`, `deploy`, `clean` or
+  `db-…` ask before they run.
+- Programs keep running when you go to another project, and stop when you close the app.
+
 **Commit with Claude.** One click (or `Ctrl+Shift+M`) and Claude reads the changes, writes
 the message in the style of your repo and commits: what is staged, or everything when
 nothing is. A message shows what it wrote, with an **Undo**. It uses Claude Code with the
@@ -140,6 +152,7 @@ You can skip it, and open it again from the palette (*Welcome guide*) or from Se
 | Command palette | `Ctrl+Shift+P` | `⌘K` |
 | Commit with Claude | `Ctrl+Shift+M` | `⌘⇧M` |
 | GitHub Actions | `Ctrl+Shift+A` | `⌘⇧A` |
+| Start or stop the project (`make dev`) / see its output | `Ctrl+Shift+U` / `Ctrl+Shift+Y` | `⌘⇧U` / `⌘⇧Y` |
 | Ports / SSH / Projects / Git / Files | `Ctrl+Shift+1` … `5` (Git also `Ctrl+Shift+G`) | `⌃1` … `⌃5` (Git also `⌘⇧G`) |
 | Open a file by name / search inside the files | `Ctrl+Shift+O` / `Ctrl+Shift+H` | `⌘O` / `⌘⇧F` |
 | Git diff: next change / next file | `F7` / `F8` (with `Shift`: previous) | same |

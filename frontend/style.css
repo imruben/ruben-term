@@ -878,5 +878,5 @@ body.has-flow #toast, body.has-flow #update { bottom: calc(var(--flow-h) + 12px)
   #panel.git.window .git-side { flex-basis: 240px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  #flow *, #panel.git.window, .ci-box, .ci-track .run { animation: none !important; }
+  #flow *, .job-dot, #panel.git.window, .ci-box, .ci-track .run { animation: none !important; }
 }
