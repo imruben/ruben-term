@@ -1063,6 +1063,8 @@ const SHORTCUTS = [
   { action: 'files',    group: 'Side panels', label: 'Files',                      win: ['Ctrl+Shift+5'],                 mac: ['Ctrl+5'] },
   { action: 'claudeCommit', group: 'Git panel', label: 'Commit with Claude', win: ['Ctrl+Shift+M'], mac: ['Meta+Shift+M'] },
   { action: 'actions',      group: 'Git panel', label: 'GitHub Actions',     win: ['Ctrl+Shift+A'], mac: ['Meta+Shift+A'] },
+  { action: 'deploys',      group: 'Git panel', label: 'Deploys (Dokploy)',  win: ['Ctrl+Shift+J'], mac: ['Meta+Shift+J'] },
+  { action: 'server',       group: 'Git panel', label: 'Server (Dokploy)',   win: ['Ctrl+Shift+X'], mac: ['Meta+Shift+X'] },
   { action: 'runMain',      group: 'Run', label: 'Start / stop the project (make dev)', win: ['Ctrl+Shift+U'], mac: ['Meta+Shift+U'] },
   { action: 'runOutput',    group: 'Run', label: 'Show / hide its output',              win: ['Ctrl+Shift+Y'], mac: ['Meta+Shift+Y'] },
   { action: 'panel',    group: 'Side panels', label: 'Show / hide the last panel', win: ['Ctrl+Shift+B'],                 mac: ['Meta+B'] },
@@ -1297,6 +1299,8 @@ function run(action) {
     case 'ports': case 'ssh': case 'projects': case 'git': case 'files': showView(view === action ? '' : action); break;
     case 'claudeCommit': if (aiOn()) claudeCommit(); else showView('git'); break;
     case 'actions': if ($('ci').hidden) openCI(); else closeCI(); break;
+    case 'deploys': if ($('deploys').hidden) openDeploys(); else closeDeploys(); break;
+    case 'server': if ($('deploys').hidden || !dep.win.all) openDeploys('', true); else closeDeploys(); break;
     case 'runMain': runMain(); break;
     case 'runOutput': toggleOutput(); break;
     case 'openFile': openPicker('files'); break;
@@ -1378,6 +1382,11 @@ window.addEventListener('keydown', (ev) => {
   }
   if (!$('ci').hidden) {                                  // and the Actions window
     if (ev.key === 'Escape' || shortcut(ev) === 'actions') { ev.preventDefault(); closeCI(); }
+    return;
+  }
+  if (!$('deploys').hidden) {                             // and the Server window
+    if (ev.key === 'Escape' || shortcut(ev) === 'deploys') { ev.preventDefault(); closeDeploys(); }
+    if (shortcut(ev) === 'server') { ev.preventDefault(); run('server'); }
     return;
   }
   if (ev.key === 'Escape') {
@@ -1498,6 +1507,7 @@ function renderBar() {
   $('settings-btn').title = tip('Settings', 'config');
   document.querySelectorAll('.view-btn').forEach((b) => { b.title = tip(b.textContent, b.dataset.view); });
   document.querySelector('.view-btn[data-view="git"]').hidden = cfg.git.bar;   // the project bar has them
+  $('server-btn').hidden = !depOn();
   setGitBadge(git.st);
 }
 
@@ -3452,6 +3462,7 @@ function paletteSource() {
       { kind: 'git', label: 'Commit with Claude and push', run: () => claudeCommit({ push: true }) },
     ] : []),
     { kind: 'git', label: 'GitHub Actions', hint: 'the jobs, live', search: 'ci workflow build runs', keys: keyText('actions'), run: () => openCI() },
+    ...deployPalette(),
     { kind: 'git', label: 'Commit', hint: 'with the message of the Git panel', run: () => { showView('git'); setTimeout(() => $('git-msg').focus(), 50); } },
     { kind: 'git', label: 'Push', run: () => gitFromPalette(() => gitSync('push')) },
     { kind: 'git', label: 'Pull', run: () => gitFromPalette(() => gitSync('pull')) },
@@ -3677,6 +3688,7 @@ function useBoot(b) {
   restartClaudeTimer();
   layoutGit();
   refreshPanel();
+  resetDeploys();
 }
 async function reloadConfig() {
   useBoot(await api.ReloadConfig());
@@ -3972,9 +3984,11 @@ function sProjects() {
 function sServers() {
   const d = draft;
   const pr = pickerProfile();
+  // Dokploy goes with its server (deploy.js), also when you change its name here
+  const follow = (s) => { if (dokployOn() === s) d.deploys.ssh = s.name.trim() || s.hostName.trim(); };
   const cards = d.servers.map((s, i) => {
     const preview = el('div', { class: 'preview' });
-    const upd = (k) => (v) => { s[k] = v; preview.textContent = s.hostName ? sshCommand(pr.id, Object.assign({ saved: true }, s)) : 'ssh …'; };
+    const upd = (k) => (v) => { s[k] = v; follow(s); preview.textContent = s.hostName ? sshCommand(pr.id, Object.assign({ saved: true }, s)) : 'ssh …'; };
     upd('name')(s.name);
     return el('div', { class: 's-card' },
       input(s.name, upd('name'), { placeholder: 'Name (vps)', 'aria-label': 'Name' }),
@@ -3982,21 +3996,22 @@ function sServers() {
       input(s.port, upd('port'), { placeholder: '22', 'aria-label': 'Port', inputmode: 'numeric' }),
       el('div', { class: 'row-end' },
         input(s.hostName, upd('hostName'), { class: 'mono', placeholder: 'Address: 203.0.113.7 or vps.example.com', 'aria-label': 'Address' }),
-        removeBtn('Remove server', () => { d.servers.splice(i, 1); renderSettings(); })),
+        removeBtn('Remove server', () => { if (dokployOn() === s) putDokploy('other', '', ''); d.servers.splice(i, 1); renderSettings(); })),
       el('div', { class: 'row-end' },
         input(s.identity, upd('identity'), { class: 'mono', placeholder: 'Key file (optional): ~/.ssh/id_ed25519', 'aria-label': 'Key file' }),
         el('button', { type: 'button', class: 'btn small', text: 'Browse…', onclick: async () => {
           try { const f = await api.PickFile(pr.id); if (f) { s.identity = f; renderSettings(); } } catch (err) { toast(err); }
         } })),
-      preview);
+      preview, dokployPart(s, () => putDokploy(s, s.name.trim() || s.hostName.trim(), pr.id)));
   });
   return [
     el('p', { class: 's-intro' }, 'Servers you reach with SSH: they show first in the SSH panel and the palette, next to the hosts of ',
-      el('code', { text: '~/.ssh/config' }), '. A click opens ', el('code', { text: 'ssh' }), ' in a new tab.'),
+      el('code', { text: '~/.ssh/config' }), '. A click opens ', el('code', { text: 'ssh' }), ' in a new tab. If one runs ', el('b', { text: 'Dokploy' }), ', connect it to see its projects, deploys and health in the app.'),
     el('div', { class: 's-list' }, ...(cards.length ? cards : [el('div', { class: 's-empty', text: 'No servers yet.' })])),
     el('div', { class: 's-actions' }, el('button', { type: 'button', class: 'btn', text: 'Add a server', onclick: () => {
       d.servers.push({ name: '', hostName: '', user: '', port: '', identity: '' }); renderSettings(true);
     } })),
+    ...dokployHosts(),
   ];
 }
 
@@ -4119,6 +4134,7 @@ function newDraft() {
   d.ai = { enabled: !!(cfg.ai && cfg.ai.enabled), tools: clone((cfg.ai && cfg.ai.tools) || []) };
   d.hiddenPorts = d.hiddenPorts || [];
   d.git = Object.assign({}, cfg.git || {});
+  d.deploys = Object.assign({}, cfg.deploys || {}, { apps: Object.assign({}, (cfg.deploys || {}).apps) });
   d.shortcuts = Object.assign({}, cfg.shortcuts || {});
   return d;
 }
@@ -4132,6 +4148,7 @@ function openSettings(to, addServer) {
   section = to || section;
   if (addServer) draft.servers.push({ name: '', hostName: '', user: '', port: '', identity: '' });
   $('settings').hidden = false;
+  openDeploySettings();
   renderVersion();
   renderSettings(!!addServer);
   if (!addServer) $('settings-nav').querySelector('[aria-selected="true"]').focus();
@@ -4161,6 +4178,7 @@ async function saveSettings() {
     }
   }
   try {
+    await saveDeployKey();
     useBoot(await api.SaveConfig(draft));
     closeSettings();
     toast('Settings saved', true);
@@ -4701,6 +4719,7 @@ async function installUpdate() {
   renderBar();
   applyLook();
   setupFlow();
+  setupDeploys();
   restartGitTimer();
   if (boot.configError) toast(`config.json: ${boot.configError}\nUsing the defaults.`);
   await document.fonts.ready.catch(() => {});

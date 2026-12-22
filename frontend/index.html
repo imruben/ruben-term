@@ -37,6 +37,7 @@
       <button class="view-btn" data-view="ports" aria-pressed="false">Ports</button>
       <button class="view-btn" data-view="ssh" aria-pressed="false">SSH</button>
       <button class="view-btn" data-view="projects" aria-pressed="false">Projects</button>
+      <button class="view-btn" data-view="server" id="server-btn" aria-pressed="false" hidden>Server</button>
       <button class="view-btn" data-view="git" aria-pressed="false">Git</button>
       <button class="view-btn" data-view="files" id="files-btn" aria-pressed="false" hidden>Files</button>
     </div>
@@ -191,6 +192,22 @@
     </div>
   </div>
 
+  <!-- what Dokploy has on the server: renderDeploys() in deploy.js -->
+  <div id="deploys" hidden>
+    <div class="ci-box" role="dialog" aria-modal="true" aria-labelledby="deploys-title">
+      <header class="keys-head">
+        <button type="button" id="deploys-back" class="icon-btn" title="The whole server" aria-label="Back to the whole server" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 4l-4 4 4 4"/></svg></button>
+        <h1 id="deploys-title">Deploys</h1>
+        <div class="keys-head-acts">
+          <span id="deploys-scope" class="seg" role="group" aria-label="What to show"></span>
+          <button type="button" id="deploys-page" class="btn small">Open in Dokploy</button>
+          <button type="button" id="deploys-close" class="icon-btn" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+        </div>
+      </header>
+      <div id="deploys-body"></div>
+    </div>
+  </div>
+
   <!-- questions and small forms (git: push, tags, releases) -->
   <div id="dialog" hidden>
     <form class="dialog-box" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
@@ -230,6 +247,9 @@
   <script src="vendor/codemirror.js"></script>
   <script src="flow.js"></script>
   <script src="run.js"></script>
+  <script src="deploy.js"></script>
+  <script src="server.js"></script>
+  <script src="envedit.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

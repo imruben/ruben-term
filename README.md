@@ -37,7 +37,7 @@ current pane, `Shift+Enter` opens it with your default AI tool, `Alt+1`…`Alt+9
 (`⌥1`… on Mac) or the buttons on the row with another one.
 
 **Project bar.** The bar at the bottom shows the git project of the pane you are in, and
-the way your work goes: *changes → push → Actions*. It updates by itself while you, or an
+the way your work goes: *changes → push → Actions* (and *deploy*, if you use Dokploy). It updates by itself while you, or an
 AI tool, work.
 - The **branch** stands out when you are not on the main one. Click it to switch or to
   create another.
@@ -69,6 +69,34 @@ pane.
 - A message tells you when a target ends or fails. Names like `release`, `deploy`, `clean` or
   `db-…` ask before they run.
 - Programs keep running when you go to another project, and stop when you close the app.
+
+**Deploys (Dokploy).** If your projects run on your own server with
+[Dokploy](https://dokploy.com), the project bar can show one more step: whether your last
+commit is live, how the deploy of your last push goes, and if it failed. It is off until you
+tick *Dokploy runs here* in one of your servers in Settings → Servers, and write the address of
+your Dokploy and an API key.
+- The app finds the service of a project by its git repo. If it is wrong, choose another in
+  Settings.
+- Click the step (or `Ctrl+Shift+J`) to see the last deploys with their build logs, and what
+  the app prints. From there you can also deploy, cancel, stop, start, or go back to an older
+  version (when rollbacks are on in Dokploy). It asks first, and Settings can turn these off.
+- A message tells you when a deploy ends, and *Fix the deploy with Claude* opens Claude with
+  the build log.
+
+**Server window.** With Dokploy on, the *Server* button at the top right (or `Ctrl+Shift+X`)
+shows the whole server: every project, app and database, which ones are failing, and the CPU
+and memory each one uses. Click one to see:
+- its **deploys**, its **log**, and its details: address, repo, containers, backups.
+- its **variables**, if you turn them on in Settings. The values are hidden until you ask.
+  Change them as a list or as text, see what changed before you save, and save them alone or
+  with a new deploy. It also says which names of your `.env` and `.env.example` the server
+  does not have.
+
+It also has the CPU, memory and disk of the machine, when Dokploy is set up in one of your ssh
+servers.
+
+The API key can do what your Dokploy user can. It is kept in its own file next to
+`config.json`, readable only by you, and it is only sent to the address you wrote.
 
 **Commit with Claude.** One click (or `Ctrl+Shift+M`) and Claude reads the changes, writes
 the message in the style of your repo and commits: what is staged, or everything when
@@ -156,6 +184,8 @@ You can skip it, and open it again from the palette (*Welcome guide*) or from Se
 | Command palette | `Ctrl+Shift+P` | `⌘K` |
 | Commit with Claude | `Ctrl+Shift+M` | `⌘⇧M` |
 | GitHub Actions | `Ctrl+Shift+A` | `⌘⇧A` |
+| Deploys (Dokploy) | `Ctrl+Shift+J` | `⌘⇧J` |
+| Server (Dokploy) | `Ctrl+Shift+X` | `⌘⇧X` |
 | Start or stop the project (`make dev`) / see its output | `Ctrl+Shift+U` / `Ctrl+Shift+Y` | `⌘⇧U` / `⌘⇧Y` |
 | Ports / SSH / Projects / Git / Files | `Ctrl+Shift+1` … `5` (Git also `Ctrl+Shift+G`) | `⌃1` … `⌃5` (Git also `⌘⇧G`) |
 | Open a file by name / search inside the files | `Ctrl+Shift+O` / `Ctrl+Shift+H` | `⌘O` / `⌘⇧F` |

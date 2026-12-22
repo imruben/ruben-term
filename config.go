@@ -49,11 +49,32 @@ type Config struct {
 	Copilot bool `json:"copilot"`
 	// Claude shows in the top bar how much of a Claude subscription's limits is used
 	// (needs Claude Code, logged in). Only while AI is on.
-	Claude bool       `json:"claude"`
-	AI     AISettings `json:"ai"`
+	Claude  bool           `json:"claude"`
+	AI      AISettings     `json:"ai"`
+	Deploys DeploySettings `json:"deploys"`
 	// Shortcuts overrides the default keyboard shortcuts: action name -> key combo
 	// (an empty string disables that shortcut).
 	Shortcuts map[string]string `json:"shortcuts"`
+}
+
+// DeploySettings connect the project bar to a Dokploy server. The API key is not here:
+// it has its own file (see dokploy.go). Off: the app never contacts the server.
+type DeploySettings struct {
+	Enabled bool   `json:"enabled"`
+	URL     string `json:"url"`
+	// Notify shows a message when a deploy ends.
+	Notify bool `json:"notify"`
+	// Actions allows deploying, stopping, starting and rolling back from the app.
+	Actions bool `json:"actions"`
+	// Variables shows the environment variables, and changes them when Actions is on.
+	Variables bool `json:"variables"`
+	// SSH is the host (see SSHHosts) to read the health of the server from, as the
+	// profile SSHProfile reaches it. Empty: it is not shown.
+	SSH        string `json:"ssh"`
+	SSHProfile string `json:"sshProfile"`
+	// Apps are the services chosen by hand: owner/name of a repo -> the id of its
+	// service, or "none". The others are found by their repo.
+	Apps map[string]string `json:"apps"`
 }
 
 // AISettings are the AI command-line tools (Claude, opencode, Gemini…). With Enabled
@@ -142,6 +163,7 @@ func defaultConfig() Config {
 			Bar: true, ClaudeModel: "haiku", View: "window", DiffStyle: "split", Refresh: 5, FetchEvery: 3, SmartCommit: true,
 			ConfirmPush: true, GitHub: true, WordWrap: false, FocusChanges: true, PanelWidth: 520,
 		},
+		Deploys:   DeploySettings{Notify: true, Actions: true, Apps: map[string]string{}},
 		Shortcuts: map[string]string{},
 	}
 }
@@ -268,6 +290,16 @@ func normalize(cfg Config) Config {
 	if cfg.Colors == nil {
 		cfg.Colors = map[string]string{}
 	}
+	if base := dkBase(cfg.Deploys.URL); base != "" {
+		cfg.Deploys.URL = base
+	}
+	apps := map[string]string{}
+	for repo, id := range cfg.Deploys.Apps {
+		if repo, id = strings.ToLower(strings.TrimSpace(repo)), strings.TrimSpace(id); repo != "" && id != "" {
+			apps[repo] = id
+		}
+	}
+	cfg.Deploys.Apps = apps
 	shortcuts := map[string]string{}
 	for k, v := range cfg.Shortcuts {
 		k = strings.TrimSpace(k)

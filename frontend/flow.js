@@ -1,7 +1,7 @@
 // ruben-term · the project bar under the terminals, "Commit with Claude" and the
 // Actions window. Loaded before app.js, whose helpers it uses once the app starts.
 //
-// The bar shows the way your work goes (changes → push → Actions) for the repo of the
+// The bar shows the way your work goes (changes → push → Actions → deploy) for the repo of the
 // pane you are in, and one button: the next step.
 
 const flow = {
@@ -68,7 +68,7 @@ function flowSeen() {
   if (was && was.branch !== st.branch) ci.runs = null;
   // pushed, from here or by a command in the terminal
   const pushed = was && was.branch === st.branch && was.commit === st.commit && st.upstream && !st.ahead && (was.ahead || !was.upstream);
-  if (pushed) watchPush(git.pid, st);
+  if (pushed) { watchPush(git.pid, st); watchDeploy(st); }
   loadMakes(git.pid, st.root);
   flow.seen.set(key, { commit: st.commit, branch: st.branch, ahead: st.ahead, upstream: st.upstream });
 }
@@ -89,7 +89,7 @@ function flowModel() {
     add: st.files.reduce((n, f) => n + f.add, 0), del: st.files.reduce((n, f) => n + f.del, 0),
     remote: st.hasRemote, upstream: st.upstream, ahead: st.ahead, behind: st.behind, detached: !st.branch,
     fetched: fetchOf(repoKey()).ok, fetchErr: fetchOf(repoKey()).err,
-    ci: ciModel(st, info), ai: aiOn(), run: runModel(),
+    ci: ciModel(st, info), dep: deployModel(st), ai: aiOn(), run: runModel(),
   };
   m.next = nextStep(m);
   return m;
@@ -123,6 +123,7 @@ function nextStep(m) {
   if (m.ahead) return { id: 'push', label: `Push ${plural(m.ahead, 'commit')}` };
   if (m.behind) return { id: 'pull', label: `Pull ${plural(m.behind, 'commit')}` };
   if (m.ci && m.ci.state === 'fail' && m.ci.here && m.ai) return { id: 'ci', label: 'Fix it with Claude' };
+  if (m.dep && m.dep.state === 'fail' && m.dep.here && m.ai) return { id: 'deploy', label: 'Fix the deploy with Claude' };
   return null;
 }
 const NEXT_TITLE = {
@@ -130,11 +131,13 @@ const NEXT_TITLE = {
   claude: 'Claude writes the message and commits. You can undo it.',
   conflicts: 'Opens Claude in a new tab, asked to solve the conflicts',
   ci: 'Opens Claude in a new tab, asked to read the log and fix it',
+  deploy: 'Opens Claude in a new tab, asked to read the build log and fix it',
 };
 function takeNext(id) {
   if (id === 'claude') claudeCommit();
   else if (id === 'conflicts') askClaudeTab('This repo has merge conflicts. Look at both sides of each one, solve them and tell me what you chose. Do not commit.');
   else if (id === 'ci') fixRun(ciModel(git.st, ghKnown()).bad);
+  else if (id === 'deploy') fixDeployHere();
   else if (id === 'changes') showView('git');
   else gitSync(id);
 }
@@ -164,6 +167,7 @@ function renderFlow() {
       box.querySelector('[data-k="changes"]').classList.add('bump');
     }
     if (old && old.root === m.root && old.ci && m.ci && old.ci.state === 'run' && m.ci.state !== 'run') box.querySelector('[data-k="actions"]').classList.add('bump');
+    if (old && old.root === m.root && old.dep && m.dep && old.dep.state === 'run' && m.dep.state !== 'run') box.querySelector('[data-k="deploy"]').classList.add('bump');
   }
   if (focused) {
     const again = [...box.querySelectorAll('[data-k]')].find((e) => e.dataset.k === focused);
@@ -219,6 +223,7 @@ function drawFlow(m) {
     }
     add(stop);
   }
+  if (m.dep) add(deployStation(m.dep));
 
   const next = el('div', { class: 'fl-next' });
   // behind, but something else is the next step: pulling stays one click away
@@ -268,6 +273,7 @@ function flowMenu(anchor) {
     }
     items.push({ label: 'Open on GitHub', run: () => api.OpenURL(info.url).catch(toast) });
   }
+  if (depOn()) items.push({ label: 'Deploys', run: () => openDeploys() });
   items.push({ label: 'Git settings', run: () => openSettings('git') });
   openMenu(anchor, items);
 }
@@ -309,8 +315,9 @@ function showPeek() {
 
 // Opens Claude in a new tab of the repo with something to do. The text goes in double
 // quotes, which every shell takes: keep it free of quotes, $, ` and !.
-function askClaudeTab(text) {
-  openTab({ profileId: git.pid, cwd: gitRoot(), run: `${toolCommand('claude').command} "${text}"`, label: 'Claude' });
+function askClaudeTab(text, where) {
+  const w = where || { pid: git.pid, root: gitRoot() };
+  openTab({ profileId: w.pid, cwd: w.root, run: `${toolCommand('claude').command} "${text}"`, label: 'Claude' });
 }
 function fixRun(id) {
   if (!id) return;
