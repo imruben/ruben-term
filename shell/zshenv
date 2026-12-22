@@ -13,3 +13,7 @@ _rt_source_user() {
 }
 
 _rt_source_user "$RUBEN_TERM_USER_ZDOTDIR/.zshenv"
+
+# Ubuntu's /etc/zsh/zshrc runs its own compinit, which can stop to ask about unsafe
+# folders. The .zshrc here runs one that does not.
+skip_global_compinit=1

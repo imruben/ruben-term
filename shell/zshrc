@@ -36,7 +36,7 @@ _rt_fpath=($fpath)
   if [[ -n $ZDOTDIR/zcompdump(#qN.mh-24) ]]; then
     compinit -C -d $ZDOTDIR/zcompdump        # checked today: trust the cache
   else
-    compinit -d $ZDOTDIR/zcompdump
+    compinit -i -d $ZDOTDIR/zcompdump        # -i: skip unsafe folders, never stop to ask
   fi
 }
 zstyle ':completion:*' menu select

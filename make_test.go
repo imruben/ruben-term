@@ -89,6 +89,17 @@ func TestMakeOnce(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
 			t.Setenv("SHELL", shell)
 			t.Setenv("RUBEN_TERM_SHELL", shell)
+			if sh == "zsh" { // a completion folder anyone can write to: zsh must not stop to ask
+				unsafe := t.TempDir()
+				if err := os.Chmod(unsafe, 0o777); err != nil {
+					t.Fatal(err)
+				}
+				fpath, err := exec.Command(shell, "-fc", "print -r -- $FPATH").Output()
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("FPATH", unsafe+":"+strings.TrimSpace(string(fpath)))
+			}
 			dir := t.TempDir()
 			mk := "ok:\n\t@echo fine\nbad:\n\t@exit 3\nserve:\n\t@echo ready; sleep 60\n"
 			if err := os.WriteFile(filepath.Join(dir, "Makefile"), []byte(mk), 0o644); err != nil {
