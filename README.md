@@ -177,9 +177,10 @@ the Start menu. You can uninstall it from Settings → Apps. The installer isn't
 so the first time Windows may show "Windows protected your PC". Click
 **More info → Run anyway** to continue.
 
-**macOS.** Download `ruben-term-mac.zip`, unzip it and drag ruben-term to
-Applications. The app isn't signed, so the first time you have to right-click it and
-choose **Open**. The macOS version hasn't been tested on a real Mac yet.
+**macOS.** New releases don't include a macOS download. Build the app yourself on a Mac
+with `make mac` (see [For developers](#for-developers)), then drag
+`build/bin/ruben-term.app` to Applications. The macOS version hasn't been tested on a
+real Mac yet.
 
 ### Updates
 
@@ -205,7 +206,7 @@ make release V=1.2.3   # publish a new version
 ```
 
 `make release` tags the commit and pushes the tag. GitHub Actions then builds the
-Windows installer and the macOS zip and publishes them on the
+Windows installer and publishes it on the
 [releases page](https://github.com/imruben/ruben-term/releases). Installed apps pick
 the new version up from there. Builds made by hand report their version as `dev` and
 never ask to update.
