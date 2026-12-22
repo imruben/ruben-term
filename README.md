@@ -70,6 +70,21 @@ pane.
   `db-…` ask before they run.
 - Programs keep running when you go to another project, and stop when you close the app.
 
+**Docker.** The *Docker* button at the top right (or `Ctrl+Shift+6`) shows your containers,
+grouped by their `docker compose` project, with the CPU and memory each one uses. Start, stop
+or restart one, or the whole project, and click a port to open it in the browser. Click a
+container to see its log live, open a shell in it, or remove it once it is stopped.
+- When the project you are in has a compose file, the project bar gets a Docker button too: how
+  many containers run, or which one crashed, with a ▶ that starts them (`docker compose up`) and
+  a ■ that stops them. Its arrow has the rest: build, restart, remove, and the open ports.
+- `docker compose` runs in the background, like the Run button: a message tells you when it ends,
+  and you can see its output.
+- Containers of a folder above your project, which several projects may share, show in the
+  window but not in the bar.
+
+It uses the `docker` command of the shell you are in (your WSL distro, for example). If Docker
+Desktop is not running, you can start it from there. Settings → Git turns it off.
+
 **Deploys (Dokploy).** If your projects run on your own server with
 [Dokploy](https://dokploy.com), the project bar can show one more step: whether your last
 commit is live, how the deploy of your last push goes, and if it failed. It is off until you
@@ -188,6 +203,7 @@ You can skip it, and open it again from the palette (*Welcome guide*) or from Se
 | Server (Dokploy) | `Ctrl+Shift+X` | `⌘⇧X` |
 | Start or stop the project (`make dev`) / see its output | `Ctrl+Shift+U` / `Ctrl+Shift+Y` | `⌘⇧U` / `⌘⇧Y` |
 | Ports / SSH / Projects / Git / Files | `Ctrl+Shift+1` … `5` (Git also `Ctrl+Shift+G`) | `⌃1` … `⌃5` (Git also `⌘⇧G`) |
+| Docker | `Ctrl+Shift+6` | `⌃6` |
 | Open a file by name / search inside the files | `Ctrl+Shift+O` / `Ctrl+Shift+H` | `⌘O` / `⌘⇧F` |
 | Git diff: next change / next file | `F7` / `F8` (with `Shift`: previous) | same |
 | Find | `Ctrl+Shift+F` | `⌘F` |

@@ -321,7 +321,8 @@ async function startShell(p, opts) {
   p.release = release;
   p.unacked = 0;
   try {
-    const id = p.job ? await api.MakeRun(p.profileId, p.job.root, p.job.target, term.cols, term.rows)
+    const id = p.job && p.job.target.compose ? await api.ComposeRun(p.profileId, p.job.target.compose, term.cols, term.rows)
+      : p.job ? await api.MakeRun(p.profileId, p.job.root, p.job.target, term.cols, term.rows)
       : await api.NewSession(p.profileId, opts.cwd || '', opts.run || '', opts.typed || '', term.cols, term.rows);
     if (p.gone) { api.CloseSession(id); early.delete(id); exited.delete(id); return; }   // closed while it was starting
     p.id = id;
@@ -1061,6 +1062,7 @@ const SHORTCUTS = [
   { action: 'projects', group: 'Side panels', label: 'Projects',                   win: ['Ctrl+Shift+3'],                 mac: ['Ctrl+3'] },
   { action: 'git',      group: 'Side panels', label: 'Git',                        win: ['Ctrl+Shift+G', 'Ctrl+Shift+4'], mac: ['Meta+Shift+G', 'Ctrl+4'] },
   { action: 'files',    group: 'Side panels', label: 'Files',                      win: ['Ctrl+Shift+5'],                 mac: ['Ctrl+5'] },
+  { action: 'docker',   group: 'Side panels', label: 'Docker',                     win: ['Ctrl+Shift+6'],                 mac: ['Ctrl+6'] },
   { action: 'claudeCommit', group: 'Git panel', label: 'Commit with Claude', win: ['Ctrl+Shift+M'], mac: ['Meta+Shift+M'] },
   { action: 'actions',      group: 'Git panel', label: 'GitHub Actions',     win: ['Ctrl+Shift+A'], mac: ['Meta+Shift+A'] },
   { action: 'deploys',      group: 'Git panel', label: 'Deploys (Dokploy)',  win: ['Ctrl+Shift+J'], mac: ['Meta+Shift+J'] },
@@ -1301,6 +1303,7 @@ function run(action) {
     case 'actions': if ($('ci').hidden) openCI(); else closeCI(); break;
     case 'deploys': if ($('deploys').hidden) openDeploys(); else closeDeploys(); break;
     case 'server': if ($('deploys').hidden || !dep.win.all) openDeploys('', true); else closeDeploys(); break;
+    case 'docker': if (dockOpen()) closeDocker(); else openDocker(); break;
     case 'runMain': runMain(); break;
     case 'runOutput': toggleOutput(); break;
     case 'openFile': openPicker('files'); break;
@@ -1382,6 +1385,11 @@ window.addEventListener('keydown', (ev) => {
   }
   if (!$('ci').hidden) {                                  // and the Actions window
     if (ev.key === 'Escape' || shortcut(ev) === 'actions') { ev.preventDefault(); closeCI(); }
+    return;
+  }
+  if (dockOpen()) {                                       // and the Docker window
+    if (ev.key === 'Escape' && dock.win.id) { ev.preventDefault(); $('docker-back').click(); return; }
+    if (ev.key === 'Escape' || shortcut(ev) === 'docker') { ev.preventDefault(); closeDocker(); }
     return;
   }
   if (!$('deploys').hidden) {                             // and the Server window
@@ -1508,6 +1516,7 @@ function renderBar() {
   document.querySelectorAll('.view-btn').forEach((b) => { b.title = tip(b.textContent, b.dataset.view); });
   document.querySelector('.view-btn[data-view="git"]').hidden = cfg.git.bar;   // the project bar has them
   $('server-btn').hidden = !depOn();
+  $('docker-btn').hidden = !cfg.docker;
   setGitBadge(git.st);
 }
 
@@ -3462,6 +3471,7 @@ function paletteSource() {
       { kind: 'git', label: 'Commit with Claude and push', run: () => claudeCommit({ push: true }) },
     ] : []),
     { kind: 'git', label: 'GitHub Actions', hint: 'the jobs, live', search: 'ci workflow build runs', keys: keyText('actions'), run: () => openCI() },
+    ...dockPalette(),
     ...deployPalette(),
     { kind: 'git', label: 'Commit', hint: 'with the message of the Git panel', run: () => { showView('git'); setTimeout(() => $('git-msg').focus(), 50); } },
     { kind: 'git', label: 'Push', run: () => gitFromPalette(() => gitSync('push')) },
@@ -3649,6 +3659,7 @@ function togglePalette() {
   const pid = panelProfile();           // fill in what is not known yet
   if (!known(pid).ssh) loadSSH(pid);
   if (!known(pid).projects) loadProjects(pid);
+  if (cfg.docker && !dockOf(pid).list) loadDock(pid).then(() => renderPalette());
   api.Ports(pid).then((ports) => { known(pid).ports = ports; renderPalette(); }).catch(() => {});
 }
 function closePalette() {
@@ -3688,6 +3699,7 @@ function useBoot(b) {
   restartClaudeTimer();
   layoutGit();
   refreshPanel();
+  resetDock();
   resetDeploys();
 }
 async function reloadConfig() {
@@ -4107,6 +4119,8 @@ function sGit() {
     el('div', { class: 's-grid' },
       el('span'), el('div', { class: 's-field' }, check('Show the project bar', g.bar, (v) => { g.bar = v; }),
         el('span', { class: 'help', text: 'Without it, Git and Files have buttons at the top right.' })),
+      el('span'), el('div', { class: 's-field' }, check('Show Docker', draft.docker, (v) => { draft.docker = v; }),
+        el('span', { class: 'help', text: 'A button at the top right with your containers, and in the project bar those of the project (docker compose).' })),
       ...field('Commits by Claude', select(g.claudeModel, [['haiku', 'Haiku (fast)'], ['sonnet', 'Sonnet'], ['opus', 'Opus'], ['', 'The model Claude Code uses']], (v) => { g.claudeModel = v; }),
         'Who writes the message. It uses your Claude Code login, and counts towards the limits of your plan.'),
       ...field('Open Git', select(g.view, [['window', 'In a window'], ['side', 'In the side panel'], ['overlay', 'All over the terminals']], (v) => { g.view = v; })),
@@ -4719,6 +4733,7 @@ async function installUpdate() {
   renderBar();
   applyLook();
   setupFlow();
+  setupDocker();
   setupDeploys();
   restartGitTimer();
   if (boot.configError) toast(`config.json: ${boot.configError}\nUsing the defaults.`);

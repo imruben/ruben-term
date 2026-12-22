@@ -15,7 +15,8 @@ const MAIN_TARGETS = ['dev', 'start', 'serve', 'up', 'run'];
 const RISKY_TARGET = /release|deploy|publish|push|clean|uninstall|destroy|reset|drop|prune|purge|migrat|^db[-_:]/i;
 
 const jobKey = (pid, root, t) => [pid, root, t.file, t.name].join('\n');
-const makeLine = (t) => `make ${t.file ? `-f ${t.file} ` : ''}${t.name}`;
+// The jobs of docker.js are docker compose commands, not make targets.
+const makeLine = (t) => t.compose ? t.name : `make ${t.file ? `-f ${t.file} ` : ''}${t.name}`;
 const jobPanes = () => [...jobs.values()].filter((j) => !j.moved).map((j) => j.pane);
 const jobsHere = () => [...jobs.values()].filter((j) => j.pid === git.pid && j.root === gitRoot());
 const targetsHere = () => (gitRoot() && makes.get(repoKey()) || { list: [] }).list;
@@ -111,6 +112,7 @@ function jobEnded(pane, code) {
   renderFlow();
   renderDrawer();
   gitSoon(true);
+  if (job.target.compose) composeEnded(job);
 }
 
 // Its pane closed with its tab.
@@ -207,7 +209,7 @@ function drawerKey(p, ev) {
 
 // What the bar shows of it, as plain values.
 function runModel() {
-  const mine = jobsHere().sort((a, b) => b.at - a.at);
+  const mine = jobsHere().filter((j) => !j.target.compose).sort((a, b) => b.at - a.at);
   const live = mine.filter(isLive);
   const main = mainTarget();
   if (live.length) return { state: 'run', key: live[0].key, name: live[0].target.name, more: live.length - 1, stopping: !!live[0].stopAsked };

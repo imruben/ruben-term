@@ -52,6 +52,9 @@ type Config struct {
 	Claude  bool           `json:"claude"`
 	AI      AISettings     `json:"ai"`
 	Deploys DeploySettings `json:"deploys"`
+	// Docker shows the Docker button, and the containers of the project in the project
+	// bar. Off: the app does not ask docker for them.
+	Docker bool `json:"docker"`
 	// Shortcuts overrides the default keyboard shortcuts: action name -> key combo
 	// (an empty string disables that shortcut).
 	Shortcuts map[string]string `json:"shortcuts"`
@@ -152,6 +155,7 @@ func defaultConfig() Config {
 		RestoreTabs:  true,
 		Copilot:      true,
 		Claude:       true,
+		Docker:       true,
 		AI: AISettings{
 			Enabled: true,
 			Tools: []Launcher{

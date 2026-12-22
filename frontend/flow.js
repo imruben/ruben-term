@@ -70,6 +70,7 @@ function flowSeen() {
   const pushed = was && was.branch === st.branch && was.commit === st.commit && st.upstream && !st.ahead && (was.ahead || !was.upstream);
   if (pushed) { watchPush(git.pid, st); watchDeploy(st); }
   loadMakes(git.pid, st.root);
+  loadCompose(git.pid, st.root);
   flow.seen.set(key, { commit: st.commit, branch: st.branch, ahead: st.ahead, upstream: st.upstream });
 }
 
@@ -89,7 +90,7 @@ function flowModel() {
     add: st.files.reduce((n, f) => n + f.add, 0), del: st.files.reduce((n, f) => n + f.del, 0),
     remote: st.hasRemote, upstream: st.upstream, ahead: st.ahead, behind: st.behind, detached: !st.branch,
     fetched: fetchOf(repoKey()).ok, fetchErr: fetchOf(repoKey()).err,
-    ci: ciModel(st, info), dep: deployModel(st), ai: aiOn(), run: runModel(),
+    ci: ciModel(st, info), dep: deployModel(st), ai: aiOn(), run: runModel(), dock: dockModel(),
   };
   m.next = nextStep(m);
   return m;
@@ -238,7 +239,7 @@ function drawFlow(m) {
     next.append(b);
   }
   next.append(el('button', { type: 'button', class: 'icon-btn', 'data-k': 'more', 'data-menu': true, title: 'More', 'aria-label': 'More git commands', onclick: menuBtn(flowMenu) }, icon('M3.5 8h.01M8 8h.01M12.5 8h.01')));
-  return [where, m.run ? drawRun(m.run) : null, path, next].filter(Boolean);
+  return [where, m.run ? drawRun(m.run) : null, m.dock ? drawDock(m.dock) : null, path, next].filter(Boolean);
 }
 
 function syncTitle(m) {
@@ -273,6 +274,7 @@ function flowMenu(anchor) {
     }
     items.push({ label: 'Open on GitHub', run: () => api.OpenURL(info.url).catch(toast) });
   }
+  if (cfg.docker) items.push({ label: 'Docker', run: () => openDocker() });
   if (depOn()) items.push({ label: 'Deploys', run: () => openDeploys() });
   items.push({ label: 'Git settings', run: () => openSettings('git') });
   openMenu(anchor, items);
