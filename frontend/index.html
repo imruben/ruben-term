@@ -56,6 +56,7 @@
         <button type="button" id="find-close" class="icon-btn" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
       </form>
     </section>
+    <div id="git-shade" hidden></div>
     <aside id="panel" hidden>
       <section class="view" id="v-ports" hidden aria-label="Ports">
         <h2><span>Ports</span><span class="count" id="ports-count"></span></h2>
@@ -72,7 +73,9 @@
       </section>
       <section class="view" id="v-git" hidden aria-label="Git">
         <div class="git-side">
-          <h2><span>Git</span><span class="count" id="git-count"></span><span class="grow"></span>
+          <h2><span>Git</span>
+            <span id="git-tabs" class="seg" role="group" aria-label="What to show" hidden><button type="button" data-tab="git">Changes</button><button type="button" data-tab="files">Files</button></span>
+            <span class="count" id="git-count"></span><span class="grow"></span>
             <button type="button" id="git-refresh" class="icon-btn small" title="Refresh" aria-label="Refresh"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v2.6h-2.6"/></svg></button>
             <button type="button" id="git-more" class="git-more" data-menu title="More git commands: pull, push, stash, branches, tags…" aria-label="More git commands"><span>More</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6.5l4 4 4-4"/></svg></button>
           </h2>
@@ -84,6 +87,7 @@
             <div class="git-commit">
               <textarea id="git-msg" rows="2" spellcheck="true" aria-label="Commit message"></textarea>
               <div class="git-commit-btns">
+                <button type="button" id="git-write" class="btn" title="Claude writes the message here, so you can read it before you commit">Write with Claude</button>
                 <button type="button" id="git-commit" class="btn primary">Commit</button>
                 <button type="button" id="git-commit-more" class="btn primary icon" data-menu title="More ways to commit" aria-label="More ways to commit"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6.5l4 4 4-4"/></svg></button>
               </div>
@@ -103,6 +107,10 @@
       <div id="panel-grip" hidden title="Drag to resize"></div>
     </aside>
   </main>
+
+  <!-- the project bar: renderFlow() in flow.js -->
+  <footer id="flow" aria-label="Project" hidden></footer>
+  <div id="peek" hidden></div>
 
   <div id="menu" class="menu" hidden role="menu"></div>
 
@@ -163,6 +171,21 @@
     </form>
   </div>
 
+  <!-- GitHub Actions, live: renderCI() in flow.js -->
+  <div id="ci" hidden>
+    <div class="ci-box" role="dialog" aria-modal="true" aria-labelledby="ci-title">
+      <header class="keys-head">
+        <h1 id="ci-title">Actions</h1>
+        <div class="keys-head-acts">
+          <span id="ci-scope" class="seg" role="group" aria-label="Which runs"></span>
+          <button type="button" id="ci-github" class="btn small">Open on GitHub</button>
+          <button type="button" id="ci-close" class="icon-btn" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+        </div>
+      </header>
+      <div id="ci-body"></div>
+    </div>
+  </div>
+
   <!-- questions and small forms (git: push, tags, releases) -->
   <div id="dialog" hidden>
     <form class="dialog-box" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
@@ -200,6 +223,7 @@
   <script src="vendor/addon-unicode11.js"></script>
   <script src="vendor/addon-serialize.js"></script>
   <script src="vendor/codemirror.js"></script>
+  <script src="flow.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

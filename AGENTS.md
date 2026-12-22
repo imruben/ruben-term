@@ -30,10 +30,11 @@ ruben-term is a desktop terminal app for Windows and macOS, built with **Go + Wa
   - `main.go`, `app.go`: app startup and the methods the frontend calls
   - `session.go`: terminal sessions / PTY
   - `ports.go`, `devinfo.go`, `profile.go`: the ports, SSH and projects panels
+  - `git.go`, `github.go`, `commit.go`: git, GitHub Actions and "Commit with Claude"
   - `config.go`, `fonts.go`: settings and fonts
   - `update.go`: checks GitHub releases for updates
   - `proc_windows.go` / `proc_other.go`: platform-specific process code (build tags)
-- `frontend/`: plain HTML/CSS/JS (`index.html`, `app.js`, `style.css`) with no bundler or npm. Third-party JS lives in `frontend/vendor/`.
+- `frontend/`: plain HTML/CSS/JS (`index.html`, `app.js`, `flow.js` for the project bar and Actions window, `style.css`) with no bundler or npm. Third-party JS lives in `frontend/vendor/`.
 - `shell/`: shell integration (zsh etc.) that the app ships.
 - `scripts/`: Windows install script and the NSIS installer (`installer.nsi`).
 - `third_party/`: vendored code. Don't edit it unless the user asks.

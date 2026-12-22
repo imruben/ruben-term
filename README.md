@@ -13,7 +13,14 @@ It's a single small program (about 13 MB), not an Electron app.
 
 **Tabs and split panes.** Open as many tabs as you like, and split any of them into
 side-by-side or stacked panes. New tabs and panes open in the folder you're already
-in, and each tab is named after its folder or the program running in it.
+in.
+
+Each tab says what it is: its name, and the folder below it. A tab with Claude Code takes
+the subject of the conversation as its name and shows how it goes: a turning circle while
+Claude works, and a dot when it finished while you were somewhere else. In a split tab,
+every pane has its own name on top. Double-click a tab or a pane's name to call it what you
+like (or `Ctrl+Shift+R`); leave it empty to go back to the automatic name. Your names are
+still there when you reopen the app, and the command palette finds tabs by them.
 
 **AI tools.** Settings → AI is where you pick the AI command-line tools you use:
 Claude, opencode, Gemini, Codex, Copilot, Aider and others with one click, or any
@@ -29,12 +36,49 @@ project, server, port, launcher or action. On a project, `Enter` opens it in the
 current pane, `Shift+Enter` opens it with your default AI tool, `Alt+1`…`Alt+9`
 (`⌥1`… on Mac) or the buttons on the row with another one.
 
+**Project bar.** The bar at the bottom shows the git project of the pane you are in, and
+the way your work goes: *changes → push → Actions*. It updates by itself while you, or an
+AI tool, work.
+- The **branch** stands out when you are not on the main one. Click it to switch or to
+  create another.
+- **Changes** says how many files changed and how many lines. Rest the mouse on it to see
+  which ones; click it to open them in a window.
+- **Push** says how many commits wait to be pushed or pulled.
+- **Actions** follows the GitHub Actions of your last push, wherever you pushed from. Click
+  it to see each job and its steps live, cancel it or run it again. A message tells you when
+  they end, even if you moved to another project.
+- **The button at the right is the next step**: *Commit with Claude*, *Push*, *Pull*, or
+  *Fix it with Claude* when the Actions fail (it opens Claude in a new tab, asked to read
+  the log and fix it). The `⋯` menu has the rest, like opening a pull request.
+
+Actions need the GitHub CLI (`gh`, logged in with `gh auth login`). Settings → Git turns
+the bar off.
+
+**Commit with Claude.** One click (or `Ctrl+Shift+M`) and Claude reads the changes, writes
+the message in the style of your repo and commits: what is staged, or everything when
+nothing is. A message shows what it wrote, with an **Undo**. It uses Claude Code with the
+login you already have, so it needs no API key and counts towards the limits of your plan.
+The changes are sent to Claude, but not the text of files that usually hold passwords (such
+as `.env`), and it asks before it commits a new one of those. Choose the model in
+Settings → Git.
+
+**Git window.** It opens over the terminals, on the first change, with the side-by-side (or
+one-column) diff of each file. `Esc` closes it.
+- The current side of a diff can be edited: `Ctrl+S` saves it, and the arrow between the two
+  sides reverts a change. By default only the changed parts show; click a fold, or the
+  button in the diff, to see the whole file.
+- Stage, unstage and discard files, and commit with your own message (`Ctrl+Enter`) or let
+  Claude write it for you to read first (**Write with Claude**).
+- Push, pull and fetch, see the history, and create, edit, move, push or delete tags and
+  GitHub releases. They use your usual git login on the machine the pane runs on; when git
+  needs a password, the app offers to run the command in a terminal.
+- **Files** has every file of the project as a tree, with a filter: read them, edit them,
+  or open them on GitHub. Jump to any file by name with `Ctrl+Shift+O` (`⌘O`), and search
+  the text inside all the files with `Ctrl+Shift+H` (`⌘⇧F`).
+
+If you prefer Git in the side panel, choose it in Settings → Git.
+
 **Side panels:**
-- **Files** shows up when the pane is in a git repo: every file of the project as a
-  tree, with a filter. Open a file to read or edit it (`Ctrl+S` saves), or see its diff
-  when it has changes; open files and folders on GitHub or copy their path. Jump to any
-  file by name with `Ctrl+Shift+O` (`⌘O`), and search the text inside all the files
-  with `Ctrl+Shift+H` (`⌘⇧F`).
 - **Ports** lists every program listening on a port, which project it belongs to, and
   the Docker container behind it. Click a port to open it in the browser, or stop the
   program. Hide the ones you don't care about (like VS Code's helpers): by port, by
@@ -43,25 +87,6 @@ current pane, `Shift+Enter` opens it with your default AI tool, `Alt+1`…`Alt+9
 - **SSH** lists your servers. Click one to connect in a new tab.
 - **Projects** lists the folders you work in, with git repos first. Click one to open a
   tab there, or start it straight away with a launcher.
-- **Git** shows what changed in the repo of the pane you're in, like VS Code's Source
-  Control: staged changes and changes, with a side-by-side (or one-column) diff of each
-  file. The current side of a diff can be edited: `Ctrl+S` saves it, and the arrow
-  between the two sides reverts a change. By default the diff shows only the changed parts with a few lines around them; click
-  a fold, or the button in the diff, to see the whole file (Settings → Git). Stage, unstage and discard files, commit
-  (`Ctrl+Enter`), push, pull and fetch, switch or create branches, see the history, and
-  create, edit, move, push or delete tags. With the GitHub CLI (`gh`, logged in with
-  `gh auth login`) it also shows the GitHub Actions runs of the branch, with their jobs
-  and steps live, re-runs or cancels them, and creates or deletes releases. The Files section lists
-  every file of the repo as folders (or filtered by name): open one to read or edit it,
-  or see its diff when it has changes. Files, commits, tags and releases have a button that opens them on GitHub. The diff
-  opens in the side panel or over the terminals (Settings → Git, or the button in
-  the diff). Even with the panel closed, the Git button in the top bar shows how many
-  files have uncommitted changes and how many commits wait to be pushed (↑) or pulled
-  (↓). Open it with `Ctrl+Shift+G` (`⌘⇧G` on macOS). While a file is open, the list of files
-  stays beside it (like VS Code) so you can switch files in one click; a button in
-  the file makes the panel wider so the lines fit. Drag the panel's left edge to make it wider. Push and pull use your usual
-  git login (SSH key or credential helper) on the machine the pane runs on; when git
-  needs a password, the panel offers to run the command in a terminal.
 
 **Copilot usage.** A small badge in the top bar shows how much of your GitHub Copilot
 premium requests you've used this month, with a ring that fills up and changes color
@@ -107,12 +132,15 @@ You can skip it, and open it again from the palette (*Welcome guide*) or from Se
 |---|---|---|
 | Open Claude / opencode / VS Code (in the focused pane) | `Ctrl+Shift+L` / `Ctrl+Shift+K` / `Ctrl+Shift+S` | `⌘⇧L` / `⌘⇧K` / `⌘⇧S` |
 | New tab | `Ctrl+Shift+T` | `⌘T` |
+| Rename the tab | `Ctrl+Shift+R` | `⌘⇧R` |
 | Split right / down | `Ctrl+Shift+D` / `Ctrl+Shift+E` | `⌘D` / `⌘⇧D` |
 | Move between panes | `Ctrl+Alt+arrows` | `⌘⌥arrows` |
 | Next / previous tab | `Ctrl+Shift+→` / `←` | `⌘⇧→` / `←` |
 | Close pane | `Ctrl+Shift+W` | `⌘W` |
 | Command palette | `Ctrl+Shift+P` | `⌘K` |
-| Ports / SSH / Projects / Git / Files panel | `Ctrl+Shift+1` … `5` (Git also `Ctrl+Shift+G`) | `⌃1` … `⌃5` (Git also `⌘⇧G`) |
+| Commit with Claude | `Ctrl+Shift+M` | `⌘⇧M` |
+| GitHub Actions | `Ctrl+Shift+A` | `⌘⇧A` |
+| Ports / SSH / Projects / Git / Files | `Ctrl+Shift+1` … `5` (Git also `Ctrl+Shift+G`) | `⌃1` … `⌃5` (Git also `⌘⇧G`) |
 | Open a file by name / search inside the files | `Ctrl+Shift+O` / `Ctrl+Shift+H` | `⌘O` / `⌘⇧F` |
 | Git diff: next change / next file | `F7` / `F8` (with `Shift`: previous) | same |
 | Find | `Ctrl+Shift+F` | `⌘F` |

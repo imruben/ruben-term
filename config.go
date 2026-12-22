@@ -74,8 +74,13 @@ var aiCommands = map[string]bool{
 
 // GitSettings are the Git panel's options.
 type GitSettings struct {
-	// View is where a diff opens: "side" (in the side panel) or "overlay" (over the
-	// terminals).
+	// Bar shows the project bar under the terminals: branch, changes, push, Actions.
+	Bar bool `json:"bar"`
+	// ClaudeModel writes the commit messages: haiku, sonnet, opus, or empty for Claude
+	// Code's own default.
+	ClaudeModel string `json:"claudeModel"`
+	// View is where Git opens: "window" (a window over the terminals), "side" (in the
+	// side panel) or "overlay" (all over the terminals).
 	View string `json:"view"`
 	// DiffStyle is "split" (side by side) or "inline" (one column).
 	DiffStyle string `json:"diffStyle"`
@@ -131,7 +136,7 @@ func defaultConfig() Config {
 			},
 		},
 		Git: GitSettings{
-			View: "side", DiffStyle: "split", Refresh: 5, SmartCommit: true,
+			Bar: true, ClaudeModel: "haiku", View: "window", DiffStyle: "split", Refresh: 5, SmartCommit: true,
 			ConfirmPush: true, GitHub: true, WordWrap: false, FocusChanges: true, PanelWidth: 520,
 		},
 		Shortcuts: map[string]string{},
@@ -179,6 +184,10 @@ func loadConfig() (Config, error) {
 		}
 		if keys["setupDone"] == nil {
 			cfg.SetupDone = true // a file from before the guide: not a new install
+		}
+		var git map[string]json.RawMessage
+		if json.Unmarshal(keys["git"], &git) == nil && git["bar"] == nil {
+			cfg.Git.View = defaultConfig().Git.View // from before the Git window: start using it
 		}
 	}
 	return normalize(cfg), nil
@@ -230,9 +239,14 @@ func normalize(cfg Config) Config {
 		cfg.Panel = ""
 	}
 	switch cfg.Git.View {
-	case "side", "overlay":
+	case "window", "side", "overlay":
 	default:
 		cfg.Git.View = def.Git.View
+	}
+	switch cfg.Git.ClaudeModel {
+	case "", "haiku", "sonnet", "opus":
+	default:
+		cfg.Git.ClaudeModel = def.Git.ClaudeModel
 	}
 	switch cfg.Git.DiffStyle {
 	case "split", "inline":

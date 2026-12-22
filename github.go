@@ -16,6 +16,8 @@ type GhInfo struct {
 	Ready bool   `json:"ready"`
 	Repo  string `json:"repo"` // owner/name
 	URL   string `json:"url"`
+	// Branch is the default branch.
+	Branch string `json:"branch"`
 	// Problem: "missing" (gh not installed), "auth" (not logged in), "repo" (not on GitHub).
 	Problem string `json:"problem"`
 	Error   string `json:"error"`
@@ -34,18 +36,21 @@ func ghProblem(err error) string {
 }
 
 func (e *environment) ghInfo(ctx context.Context, root string) GhInfo {
-	out, err := e.tool(ctx, root, "gh", "repo", "view", "--json", "nameWithOwner,url")
+	out, err := e.tool(ctx, root, "gh", "repo", "view", "--json", "nameWithOwner,url,defaultBranchRef")
 	if err != nil {
 		return GhInfo{Problem: ghProblem(err), Error: err.Error()}
 	}
 	var r struct {
 		NameWithOwner string `json:"nameWithOwner"`
 		URL           string `json:"url"`
+		Default       struct {
+			Name string `json:"name"`
+		} `json:"defaultBranchRef"`
 	}
 	if err := json.Unmarshal([]byte(out), &r); err != nil {
 		return GhInfo{Problem: "repo", Error: err.Error()}
 	}
-	return GhInfo{Ready: true, Repo: r.NameWithOwner, URL: r.URL}
+	return GhInfo{Ready: true, Repo: r.NameWithOwner, URL: r.URL, Branch: r.Default.Name}
 }
 
 // GhRun is a workflow run (gh run list --json).
@@ -57,12 +62,13 @@ type GhRun struct {
 	Status     string `json:"status"`     // queued, in_progress, completed…
 	Conclusion string `json:"conclusion"` // success, failure, cancelled… when completed
 	Branch     string `json:"headBranch"`
+	Sha        string `json:"headSha"`
 	Event      string `json:"event"`
 	CreatedAt  string `json:"createdAt"`
 	URL        string `json:"url"`
 }
 
-const ghRunFields = "databaseId,number,displayTitle,workflowName,status,conclusion,headBranch,event,createdAt,url"
+const ghRunFields = "databaseId,number,displayTitle,workflowName,status,conclusion,headBranch,headSha,event,createdAt,url"
 
 func (e *environment) ghRuns(ctx context.Context, root, branch string) ([]GhRun, error) {
 	args := []string{"run", "list", "-L", "20", "--json", ghRunFields}

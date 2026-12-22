@@ -111,6 +111,10 @@ type GitFile struct {
 	Y    string `json:"y"`
 	// Kind is "changed", "untracked" or "conflict".
 	Kind string `json:"kind"`
+	// Add and Del are the lines added and deleted since the last commit (0 for
+	// untracked and binary files).
+	Add int `json:"add"`
+	Del int `json:"del"`
 }
 
 // GitStatus is the repo of a folder. Repo is false when the folder is not in one.
@@ -123,6 +127,7 @@ type GitStatus struct {
 	Upstream   string    `json:"upstream"`
 	Ahead      int       `json:"ahead"`
 	Behind     int       `json:"behind"`
+	HasRemote  bool      `json:"hasRemote"`
 	Files      []GitFile `json:"files"`
 }
 
@@ -198,7 +203,41 @@ func (e *environment) gitStatus(ctx context.Context, dir string) (GitStatus, err
 	}
 	st := parseStatus(out)
 	st.Root = root
+	st.HasRemote = st.Upstream != ""
+	if !st.HasRemote {
+		r, _ := e.git(ctx, root, "remote")
+		st.HasRemote = strings.TrimSpace(r) != ""
+	}
+	if st.HasCommits && len(st.Files) > 0 { // only for show: an error leaves zeros
+		if out, err := e.git(ctx, root, "diff", "HEAD", "--numstat", "--no-ext-diff", "-z"); err == nil {
+			countLines(st.Files, out)
+		}
+	}
 	return st, nil
+}
+
+// countLines fills in the lines of each file from `git diff --numstat -z`.
+func countLines(files []GitFile, out string) {
+	at := map[string]int{}
+	for i, f := range files {
+		at[f.Path] = i
+	}
+	recs := strings.Split(out, "\x00")
+	for i := 0; i < len(recs); i++ {
+		f := strings.SplitN(recs[i], "\t", 3)
+		if len(f) < 3 {
+			continue
+		}
+		name := f[2]
+		if name == "" && i+2 < len(recs) { // a rename: the old and the new name follow
+			name = recs[i+2]
+			i += 2
+		}
+		if j, ok := at[name]; ok {
+			files[j].Add, _ = strconv.Atoi(f[0])
+			files[j].Del, _ = strconv.Atoi(f[1])
+		}
+	}
 }
 
 // cleanRel checks that p is a path inside the repo, as git prints it.
