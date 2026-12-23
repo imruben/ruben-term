@@ -39,6 +39,8 @@ current pane, `Shift+Enter` opens it with your default AI tool, `Alt+1`…`Alt+9
 **Project bar.** The bar at the bottom shows the git project of the pane you are in, and
 the way your work goes: *changes → push → Actions* (and *deploy*, if you use Dokploy). It updates by itself while you, or an
 AI tool, work.
+- Each step has its icon: a file for your changes, the GitHub logo, the boxes of Actions, a rocket
+  for the deploy. Green is fine, yellow waits for you or is running, red failed.
 - The **branch** stands out when you are not on the main one. Click it to switch or to
   create another.
 - **Changes** says how many files changed and how many lines. Rest the mouse on it to see
@@ -53,7 +55,9 @@ AI tool, work.
   they end, even if you moved to another project.
 - **The button at the right is the next step**: *Commit with Claude*, *Push*, *Pull*, or
   *Fix it with Claude* when the Actions fail (it opens Claude in a new tab, asked to read
-  the log and fix it). The `⋯` menu has the rest, like opening a pull request.
+  the log and fix it).
+- The **Git** button has everything else: commit, push, pull, switch branch, tags, open the
+  project on GitHub, a pull request or a release.
 
 Actions need the GitHub CLI (`gh`, logged in with `gh auth login`). Settings → Git turns
 the bar off.

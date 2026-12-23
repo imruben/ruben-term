@@ -739,17 +739,12 @@ kbd {
 .fl-stop { flex: none; display: flex; align-items: center; gap: 7px; padding: 0 9px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .fl-stop.todo, .fl-stop.run, .fl-stop.fail { color: var(--fg); }
 .fl-stop.idle { color: var(--faint); }
-.fl-dot { flex: none; width: 14px; height: 14px; border-radius: 50%; display: grid; place-items: center; border: 1.5px solid var(--faint); }
-#flow .fl-dot svg { width: 10px; height: 10px; stroke-width: 2; }
-.fl-stop.done .fl-dot { border-color: transparent; color: var(--ok); }
-#flow .fl-stop.done .fl-dot svg { width: 14px; height: 14px; stroke-width: 1.8; }
-.fl-stop.todo .fl-dot { border: 4px solid var(--accent); }
-.fl-stop.fail .fl-dot { border-color: var(--danger); background: var(--danger); color: #fff; }
-.fl-stop.run .fl-dot {
-  border: 0; background: conic-gradient(var(--accent) var(--pct, 0%), var(--line) 0);
-  -webkit-mask: radial-gradient(circle, transparent 4px, #000 4.5px); mask: radial-gradient(circle, transparent 4px, #000 4.5px);
-  animation: breathe 1.6s ease-in-out infinite;
-}
+.fl-stop svg { flex: none; }
+.fl-stop svg.brand { stroke: none; }
+.fl-stop.done svg { color: var(--ok); }
+.fl-stop.todo svg, .fl-stop.run svg { color: var(--accent); }
+.fl-stop.fail svg { color: var(--danger); }
+.fl-stop.run svg { animation: breathe 1.6s ease-in-out infinite; }
 @keyframes breathe { 50% { opacity: .55; } }
 .fl-pct { color: var(--muted); }
 .fl-add { color: var(--ok); }
@@ -761,8 +756,8 @@ kbd {
 .fl-pull { border-color: var(--accent); font-weight: 600; }
 .fl-pull svg { color: var(--accent); }
 .fl-next .btn:disabled { opacity: 1; background: var(--hover); border-color: var(--line); color: var(--fg); font-weight: 400; }
-.fl-next .icon-btn { width: 26px; }
-#flow .fl-next .icon-btn svg { stroke-width: 2.2; }
+.fl-git { padding: 0 8px 0 10px; }
+.fl-git svg { color: var(--muted); }
 /* the Run button and its drawer (run.js) */
 .fl-run { flex: none; display: flex; align-items: center; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--line); }
 .fl-job { display: flex; align-items: center; gap: 7px; padding: 0 6px 0 9px; font-weight: 600; }
@@ -780,6 +775,7 @@ kbd {
 .menu button .job-dot { margin-right: 9px; }
 .menu button.faint { color: var(--muted); }
 .menu button .hint { margin-left: auto; padding-left: 22px; max-width: 380px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-line { height: 1px; margin: 4px 6px; background: var(--line); }
 .menu-title { padding: 7px 10px 3px; color: var(--faint); font-size: 11px; }
 #drawer {
   position: absolute; z-index: 6; left: 0; right: 0; bottom: 0; height: max(55%, min(220px, 100%)); display: flex; flex-direction: column;
@@ -964,17 +960,19 @@ textarea:is(.env-value, .env-text) { height: auto; padding: 6px 8px; line-height
 .s-field .help.good { color: var(--ok); }
 .s-field .help.bad { color: var(--danger); }
 
-@media (max-width: 900px) {
-  .fl-stop .fl-add, .fl-stop .fl-del, .fl-pct { display: none; }
-  .fl-line { flex-basis: 10px; }
-  #flow { gap: 6px; }
-}
+/* When it does not all fit (fitFlow in flow.js), in this order: the details, then the names
+   of the project and of what runs, and last the text of what is fine (its icon stays). */
+#flow[data-fit] { gap: 6px; }
+#flow[data-fit] :is(.fl-add, .fl-del, .fl-pct) { display: none; }
+#flow[data-fit] .fl-line { flex-basis: 10px; }
+#flow:is([data-fit="2"], [data-fit="3"]) :is(.fl-name, .fl-dock .fl-job > span:not(.job-dot)) { display: none; }
+#flow:is([data-fit="2"], [data-fit="3"]) .fl-branch { max-width: 130px; }
+#flow:is([data-fit="2"], [data-fit="3"]) .fl-stop { padding: 0 6px; }
+#flow[data-fit="3"] :is(.fl-line, .fl-stop.done > span, .fl-stop.idle > span) { display: none; }
+#flow[data-fit="3"] .fl-where { flex: none; }
+#flow[data-fit="3"] .fl-path { overflow: hidden; justify-content: flex-start; }
 @media (max-width: 700px) {
-  .fl-dock .fl-job > span:not(.job-dot), .fl-name, .ci-main .ci-sub, .fl-line, .fl-stop.done > span:not(.fl-dot), .fl-stop.idle > span:not(.fl-dot) { display: none; }
-  .fl-stop { padding: 0 6px; }
-  .fl-where { flex: none; }
-  .fl-path { overflow: hidden; }
-  .fl-branch { max-width: 110px; }
+  .ci-main .ci-sub { display: none; }
   #panel.git.window .git-side { flex-basis: 240px; }
 }
 @media (prefers-reduced-motion: reduce) {

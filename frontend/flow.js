@@ -13,8 +13,14 @@ const flow = {
   win: { all: false, open: new Map(), sig: '' },   // the Actions window; open: run id → unfolded
 };
 const REPO_ICON = 'M2.5 4.5v8h11v-6.5h-5.5l-1.5-1.5z';
-const CHECK_ICON = 'M3.5 8.5l3 3 6-7';
-const FAIL_ICON = 'M4.5 4.5l7 7M11.5 4.5l-7 7';
+// one for each step, in the color of how it goes
+const STEP_ICON = {
+  changes: 'M9 2.5H4v11h8v-8zM9 2.5v3h3M6 9h4M8 7v4',
+  remote: 'M4.6 12.5h6.9a2.8 2.8 0 0 0 .3-5.6 4 4 0 0 0-7.7.9 2.4 2.4 0 0 0 .5 4.7z',
+  actions: 'M2.5 2.5h4v4h-4zM9.5 9.5h4v4h-4zM4.5 6.5v3a2 2 0 0 0 2 2h3',
+  deploy: 'M8.5 10.5l-3-3c1-3.3 3.5-5 8-5 0 4.5-1.7 7-5 8zM5.5 7.5H2.8l1.5-2.5h2.3M8.5 10.5v2.7l2.5-1.5V9.4M2.5 13.5c0-1.8.5-2.8 1.5-2.8s1.3.6 1 1.3-1 1.5-2.5 1.5z',
+};
+const GIT_ICON = 'M8 1.8L14.2 8 8 14.2 1.8 8zM6.5 5v6M6.5 8.8c0-1.3 3-.8 3-2.6';
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
 
 function ciOf(key) {
@@ -88,7 +94,7 @@ function flowModel() {
     off: !!st.branch && !onDefaultBranch(st, info), doing: gitDoing(),
     files: st.files.length, conflicts, staged: st.files.filter(isStaged).length,
     add: st.files.reduce((n, f) => n + f.add, 0), del: st.files.reduce((n, f) => n + f.del, 0),
-    remote: st.hasRemote, upstream: st.upstream, ahead: st.ahead, behind: st.behind, detached: !st.branch,
+    github: !!(info && info.ready), remote: st.hasRemote, upstream: st.upstream, ahead: st.ahead, behind: st.behind, detached: !st.branch,
     fetched: fetchOf(repoKey()).ok, fetchErr: fetchOf(repoKey()).err,
     ci: ciModel(st, info), dep: deployModel(st), ai: aiOn(), run: runModel(), dock: dockModel(),
   };
@@ -170,6 +176,7 @@ function renderFlow() {
     if (old && old.root === m.root && old.ci && m.ci && old.ci.state === 'run' && m.ci.state !== 'run') box.querySelector('[data-k="actions"]').classList.add('bump');
     if (old && old.root === m.root && old.dep && m.dep && old.dep.state === 'run' && m.dep.state !== 'run') box.querySelector('[data-k="deploy"]').classList.add('bump');
   }
+  fitFlow();
   if (focused) {
     const again = [...box.querySelectorAll('[data-k]')].find((e) => e.dataset.k === focused);
     if (again) again.focus();
@@ -178,11 +185,18 @@ function renderFlow() {
   else if ($('peek') && !$('peek').hidden) showPeek();
 }
 
+// Shortens the bar, a step at a time, until the way of your work fits.
+function fitFlow() {
+  const box = $('flow');
+  const path = box.querySelector('.fl-path');
+  delete box.dataset.fit;
+  if (!path) return;
+  for (let n = 1; n <= 3 && path.lastChild.getBoundingClientRect().right - path.firstChild.getBoundingClientRect().left > path.clientWidth; n++) box.dataset.fit = n;
+}
+
 function station(k, state, title, onclick, ...content) {
-  const dot = el('span', { class: 'fl-dot' });
-  if (state === 'done') dot.append(icon(CHECK_ICON));
-  if (state === 'fail') dot.append(icon(FAIL_ICON));
-  return el('button', { type: 'button', class: 'fl-stop ' + state, 'data-k': k, title, onclick }, dot, ...content);
+  return el('button', { type: 'button', class: 'fl-stop ' + state, 'data-k': k, title, onclick },
+    k === 'github' ? svgEl(GITHUB_ICON) : icon(STEP_ICON[k]), ...content);
 }
 
 function drawFlow(m) {
@@ -207,7 +221,7 @@ function drawFlow(m) {
   const add = (stop) => path.append(el('i', { class: 'fl-line' }), stop);
   if (m.remote && !m.detached) {
     const both = [m.behind ? `${m.behind} to pull` : '', m.ahead ? `${m.ahead} to push` : ''].filter(Boolean).join(' · ');
-    const stop = station('push', !m.upstream || both ? 'todo' : 'done', '', menuBtn(pushMenu),
+    const stop = station(m.github ? 'github' : 'remote', !m.upstream || both ? 'todo' : 'done', '', menuBtn(pushMenu),
       el('span', { text: !m.upstream ? 'Not published' : both || (m.fetched ? 'Up to date' : 'Pushed') }));
     stop.dataset.menu = '';
     const says = () => { stop.title = syncTitle(m); };   // it has a time: written when you look
@@ -217,11 +231,8 @@ function drawFlow(m) {
   }
   if (m.ci) {
     const s = { ok: 'done', off: 'idle', skip: 'idle' }[m.ci.state] || m.ci.state;
-    const stop = station('actions', s, 'GitHub Actions: see the jobs live', () => openCI(), el('span', { text: m.ci.text }));
-    if (s === 'run') {
-      stop.append(el('span', { class: 'fl-pct', text: m.ci.pct + '%' }));
-      stop.style.setProperty('--pct', m.ci.pct + '%');
-    }
+    const stop = station('actions', s, `GitHub Actions: ${m.ci.text}\nSee the jobs live`, () => openCI(), el('span', { text: m.ci.text }));
+    if (s === 'run') stop.append(el('span', { class: 'fl-pct', text: m.ci.pct + '%' }));
     add(stop);
   }
   if (m.dep) add(deployStation(m.dep));
@@ -238,7 +249,7 @@ function drawFlow(m) {
     b.append(el('span', { text: m.next.label }));
     next.append(b);
   }
-  next.append(el('button', { type: 'button', class: 'icon-btn', 'data-k': 'more', 'data-menu': true, title: 'More', 'aria-label': 'More git commands', onclick: menuBtn(flowMenu) }, icon('M3.5 8h.01M8 8h.01M12.5 8h.01')));
+  next.append(el('button', { type: 'button', class: 'btn fl-git', 'data-k': 'more', 'data-menu': true, title: 'Commit, push, pull, branches, tags, GitHub…', onclick: menuBtn(flowMenu) }, icon(GIT_ICON), el('span', { text: 'Git' }), icon(ICON.next)));
   return [where, m.run ? drawRun(m.run) : null, m.dock ? drawDock(m.dock) : null, path, next].filter(Boolean);
 }
 
@@ -247,35 +258,45 @@ function syncTitle(m) {
   const f = fetchOf(repoKey());
   const when = ago(new Date(f.at).toISOString());
   const looked = f.err ? `Could not look for new commits: ${f.err}` : f.ok ? `Looked for new commits ${when === 'now' ? 'just now' : when}` : 'As of the last fetch';
-  return `${m.branch} → ${m.upstream}\n${looked}`;
+  return `${m.github ? 'GitHub: ' : ''}${m.branch} → ${m.upstream}\n${looked}`;
 }
 
 function pushMenu(anchor) {
+  const page = ghPage('');
+  openMenu(anchor, [...syncItems(), ...(page ? [{ line: true }, { label: 'Open on GitHub', run: () => api.OpenURL(page).catch(toast) }] : [])]);
+}
+function syncItems() {
   const st = git.st;
-  openMenu(anchor, [
+  return [
     { label: st.upstream ? (st.ahead ? `Push ${plural(st.ahead, 'commit')}` : 'Push') : 'Publish branch', run: () => gitSync('push') },
     { label: st.behind ? `Pull ${plural(st.behind, 'commit')}` : 'Pull', run: () => gitSync('pull') },
     { label: 'Look for new commits (fetch)', run: () => gitSync('fetch') },
-  ]);
+  ];
 }
 
+// The Git button: what you can do with the repo, and with its page on GitHub.
 function flowMenu(anchor) {
   const st = git.st;
-  const info = ghKnown();
+  const info = cfg.git.github ? ghKnown() : null;
   const items = [];
   if (st.files.length) {
-    if (aiOn()) items.push({ label: 'Commit with Claude and push', run: () => claudeCommit({ push: true }) });
-    items.push({ label: 'Write the commit message myself', run: () => { showView('git'); setTimeout(() => $('git-msg').focus(), 50); } });
+    if (aiOn()) items.push({ label: 'Commit with Claude', run: () => claudeCommit() }, { label: 'Commit with Claude and push', run: () => claudeCommit({ push: true }) });
+    items.push({ label: 'Write the commit message myself', run: () => { showView('git'); setTimeout(() => $('git-msg').focus(), 50); } }, { line: true });
   }
-  items.push({ label: 'Changes and history', run: () => showView('git') }, { label: 'Files of the project', run: () => showView('files') });
+  if (st.hasRemote && st.branch) items.push(...syncItems(), { line: true });
+  items.push(
+    { label: 'Switch branch, or create one…', run: () => branchMenu($('flow').querySelector('[data-k="more"]') || anchor) },
+    { label: 'New tag…', run: () => tagDialog(null) },
+    { label: 'Changes and history', run: () => showView('git') },
+    { label: 'Files of the project', run: () => showView('files') },
+    { line: true });
   if (info && info.ready) {
+    items.push({ label: 'Open on GitHub', run: () => api.OpenURL(info.url).catch(toast) }, { label: 'See the GitHub Actions', run: () => openCI() });
     if (st.branch && st.upstream && !onDefaultBranch(st, info)) {
       items.push({ label: 'Open a pull request', run: () => api.OpenURL(`${info.url}/compare/${ghPath(ghBranch(st))}?expand=1`).catch(toast) });
     }
-    items.push({ label: 'Open on GitHub', run: () => api.OpenURL(info.url).catch(toast) });
+    items.push({ label: 'New release…', run: () => releaseDialog(info) }, { line: true });
   }
-  if (cfg.docker) items.push({ label: 'Docker', run: () => openDocker() });
-  if (depOn()) items.push({ label: 'Deploys', run: () => openDeploys() });
   items.push({ label: 'Git settings', run: () => openSettings('git') });
   openMenu(anchor, items);
 }
@@ -592,6 +613,7 @@ function setupFlow() {
   $('ci-close').addEventListener('click', closeCI);
   $('ci-github').addEventListener('click', () => { const i = ghKnown(); if (i && i.ready) api.OpenURL(i.url + '/actions').catch(toast); });
   $('ci').addEventListener('mousedown', (ev) => { if (ev.target === $('ci')) closeCI(); });
+  window.addEventListener('resize', fitFlow);
   setInterval(flowTick, 1500);
   setInterval(fetchTick, 1500);
   setInterval(tickCI, 1000);

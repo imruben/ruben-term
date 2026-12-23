@@ -209,10 +209,7 @@ function deployModel(st) {
 function deployStation(m) {
   const s = { ok: 'done', off: 'idle' }[m.state] || m.state;
   const stop = station('deploy', s, m.title, () => openDeploys(m.id), el('span', { text: m.text }));
-  if (s === 'run') {
-    if (m.pct) stop.append(el('span', { class: 'fl-pct', text: `~${m.pct}%` }));
-    stop.style.setProperty('--pct', m.pct + '%');
-  }
+  if (s === 'run' && m.pct) stop.append(el('span', { class: 'fl-pct', text: `~${m.pct}%` }));
   return stop;
 }
 

@@ -1524,8 +1524,8 @@ function closeMenu() { $('menu').hidden = true; $('menu').replaceChildren(); }
 function openMenu(anchor, items) {
   const menu = $('menu');
   menu.classList.remove('card');
-  // title: a heading · dot, hint, faint: of the make targets (run.js)
-  menu.replaceChildren(...items.map((it) => (it.title ? el('div', { class: 'menu-title', text: it.title }) : el('button', {
+  // title: a heading · line: between groups · dot, hint, faint: of the make targets (run.js)
+  menu.replaceChildren(...items.map((it) => (it.line ? el('div', { class: 'menu-line' }) : it.title ? el('div', { class: 'menu-title', text: it.title }) : el('button', {
     role: 'menuitem', class: it.faint ? 'faint' : '', title: it.hint || false, onclick: () => { closeMenu(); it.run(); },
   }, it.dot ? el('span', { class: 'job-dot ' + it.dot }) : null, el('span', { text: it.label }), it.hint ? el('span', { class: 'hint', text: it.hint }) : null))));
   menu.hidden = false;
@@ -4328,7 +4328,7 @@ function suWelcome() {
       ...part('Panes', 'Split a tab to see several terminals side by side.'),
       ...part('Commands', 'The search button at the top: type to find any action, project or server.'),
       ...part('Side panels', 'At the top right. Ports shows what is running, SSH your servers, and Projects your folders.'),
-      ...part('Project bar', 'At the bottom, when you are in a git project: your branch, what changed, what is left to push and the GitHub Actions. Its button does the next step, like committing with Claude.'),
+      ...part('Project bar', 'At the bottom, when you are in a git project: your branch, what changed, what is left to push and the GitHub Actions. Its button does the next step, like committing with Claude, and the Git button has the rest.'),
       ...part('Tool buttons', 'Start an AI tool or your own programs in the folder you are in.')),
     el('h2', { text: 'Next, a few choices to set it up' }),
     suIntro('It takes about a minute, and you can change everything later in Settings.'),
