@@ -245,9 +245,9 @@ so the first time Windows may show "Windows protected your PC". Click
 **More info → Run anyway** to continue.
 
 **macOS.** New releases don't include a macOS download. Build the app yourself on a Mac
-with `make mac` (see [For developers](#for-developers)), then drag
-`build/bin/ruben-term.app` to Applications. The macOS version hasn't been tested on a
-real Mac yet.
+with `make install-mac` (see [For developers](#for-developers)). It builds the app and
+copies it to Applications. To update, quit the app, run `git pull` and `make install-mac`
+again. The macOS version hasn't been tested much yet.
 
 ### Updates
 
@@ -269,6 +269,7 @@ make tools             # once: the wails command
 make test              # vet and tests
 make install           # Windows, from WSL: build and install your local copy
 make mac               # macOS: build build/bin/ruben-term.app
+make install-mac       # macOS: build it and copy it to /Applications
 make release V=1.2.3   # publish a new version
 ```
 
